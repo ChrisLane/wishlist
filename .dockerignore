@@ -1,0 +1,9 @@
+.git
+.github
+target
+.env
+data
+backups
+*.dump
+*.images.tar.gz
+*.md

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>Create account · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body class="auth-body">
+<header class="auth-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a></header>
+<main class="auth-page">
+  <section class="auth-card register-card">
+    <p class="eyebrow">Get started</p><h1>Create your account</h1>
+    <p class="intro">No email or account name needed. Your passkey is your account access.</p>
+    {% if !error.is_empty() %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}
+    <form id="auth-form">
+      <label>Your name <input name="display_name" maxlength="80" autocomplete="name" required><small>Shown on your shared lists.</small></label>
+      <label>Name this passkey <input name="passkey_name" maxlength="80" value="My passkey" required><small>Helps you tell your devices apart later.</small></label>
+      <button type="submit">Create account with a passkey</button>
+    </form>
+    <p id="message" role="status"></p>
+    <p>Already registered? <a href="/login">Sign in</a></p>
+  </section>
+  <div id="recovery" class="recovery-kit" hidden></div>
+</main>
+<script src="/static/js/auth.js" defer></script>
+</body></html>

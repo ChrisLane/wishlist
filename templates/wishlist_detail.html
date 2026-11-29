@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>{{ list.title }} · Wishlist</title>
+<link rel="stylesheet" href="/static/css/app.css"></head><body>
+<header class="site-header">
+  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <nav aria-label="Main navigation"><a class="nav-current" aria-current="page" href="/account/wishlists">My wishlists</a><a href="/account">Account</a></nav>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a href="/account">{{ display_name }}</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <div class="header-account"><a href="/account">{{ display_name }}</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
+</header>
+<main class="page editor-page">
+  <a class="back-link" href="/account/wishlists">← My wishlists</a>
+  <div class="editor-heading">
+    <div>
+      <h1>{{ list.title }}</h1>
+      {% if !list.description.is_empty() %}<p class="intro">{{ list.description }}</p>{% endif %}
+      <div class="badge-row">
+        {% if list.visibility == "password" %}<span class="badge badge-green">Password protected</span>{% else %}<span class="badge">Unlisted link</span>{% endif %}
+        <span class="badge">{{ list.total_items }} items</span>
+      </div>
+    </div>
+    <div class="editor-actions">
+      <a class="button button-secondary" href="{{ list.public_url }}">View as visitor</a>
+      <details class="share-menu">
+        <summary class="button">Share list</summary>
+        <div class="share-popover">
+          <h2>Share this list</h2>
+          {% if list.visibility == "password" %}<p>Anyone with the link and password can see the gifts. Send the password separately.</p>{% else %}<p>Anyone with this unlisted link can see the gifts.</p>{% endif %}
+          <label>List link <span class="copy-row"><input id="share-url" value="{{ list.public_url }}" readonly><button type="button" class="button button-secondary" data-copy="#share-url">Copy link</button></span></label>
+          <p class="share-feedback" role="status"></p>
+          <a href="#list-settings">Change list settings</a>
+        </div>
+      </details>
+    </div>
+  </div>
+  {% if availability_reopened %}<p class="notice" role="status">Availability reopened. Active claims for the item were canceled.</p>{% endif %}
+
+  <details class="settings-panel" id="list-settings">
+    <summary><strong>List settings</strong><span>Title, description, password</span></summary>
+    <form method="post" action="/wishlists/{{ list.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Title <input name="title" value="{{ list.title }}" maxlength="160" required></label>
+      <label>Description <textarea name="description" maxlength="5000">{{ list.description }}</textarea></label>
+      <label>Visibility <select name="visibility">
+        <option value="public" {% if list.visibility == "public" %}selected{% endif %}>Public, unlisted</option>
+        <option value="password" {% if list.visibility == "password" %}selected{% endif %}>Password protected</option>
+      </select></label>
+      <label data-password-field {% if list.visibility != "password" %}hidden{% endif %}>Password <input type="password" name="password" minlength="8" autocomplete="new-password" placeholder="Leave blank to keep the current password"></label>
+      <button>Save settings</button>
+    </form>
+  </details>
+
+  <section class="gift-ideas" aria-labelledby="items-heading">
+    <div class="section-heading"><h2 id="items-heading">Gift ideas <span>{{ list.total_items }}</span></h2></div>
+    {% for item in list.items %}
+    <article class="owner-item" id="item-{{ item.id }}">
+      <div class="item-reorder" aria-label="Reorder {{ item.name }}">
+        <form method="post" action="/wishlists/{{ list.id }}/items/{{ item.id }}/order">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="start" value="{{ list.page_start }}"><input type="hidden" name="direction" value="up">
+          <button class="icon-button" aria-label="Move {{ item.name }} up">↑</button>
+        </form>
+        <form method="post" action="/wishlists/{{ list.id }}/items/{{ item.id }}/order">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="start" value="{{ list.page_start }}"><input type="hidden" name="direction" value="down">
+          <button class="icon-button" aria-label="Move {{ item.name }} down">↓</button>
+        </form>
+      </div>
+      <div class="owner-item-main">
+        {% if let Some(image_url) = item.image_url %}<img class="item-photo owner-item-photo" src="{{ image_url }}" alt="Photo of {{ item.name }}" loading="lazy">{% endif %}
+        <div class="owner-item-copy"><h3>{{ item.name }}</h3>{% if !item.description.is_empty() %}<p>{{ item.description }}</p>{% endif %}</div>
+        <div class="owner-item-meta">
+          {% if let Some(price) = item.price_display %}<span class="badge">{{ price }}</span>{% endif %}
+          {% if item.unlimited %}<span class="badge badge-green">Unlimited</span>{% else %}<span class="badge">Qty {{ item.quantity }}</span>{% endif %}
+          {% if item.unlimited || item.available %}<span class="badge badge-green">Available</span>{% else %}<span class="badge badge-amber">Fully claimed for now</span>{% endif %}
+          {% if let Some(months) = item.renewal_months %}<span class="badge">Renews every {{ months }} months</span>{% else %}<span class="badge">One-time</span>{% endif %}
+        </div>
+      </div>
+      <details class="edit-item">
+        <summary class="button button-secondary">Edit</summary>
+        <form method="post" enctype="multipart/form-data" action="/wishlists/{{ list.id }}/items/{{ item.id }}" class="item-edit-form" data-photo-form>
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="start" value="{{ list.page_start }}">
+              <div class="edit-columns">
+                <fieldset><legend>Essentials</legend>
+                  <label>Item name <input name="name" value="{{ item.name }}" maxlength="200" required></label>
+                  <label>Description <textarea name="description" maxlength="5000">{{ item.description }}</textarea></label>
+                  <div class="item-photo-field">
+                    {% if let Some(image_url) = item.image_url %}<img class="item-photo photo-preview" src="{{ image_url }}" alt="Current photo of {{ item.name }}" loading="lazy">{% endif %}
+                    <label>Item photo <input type="file" name="photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-photo-input><small>JPG, PNG or WebP, up to 5 MB. Anyone with your list link can see it.</small></label>
+                    <img class="item-photo photo-preview" alt="Preview of selected photo" data-photo-preview hidden>
+                    {% if let Some(image_url) = item.image_url %}<details class="photo-remove-confirm"><summary>Remove photo…</summary><label class="check-field"><input type="checkbox" name="remove_photo" value="yes"><span>Remove this photo when I save</span></label></details>{% endif %}
+                    <p class="photo-error" role="alert" hidden></p><p class="photo-upload-status" role="status" hidden></p>
+                  </div>
+                  <fieldset class="availability-fields" data-availability-fields>
+                    <label class="quantity-field">Quantity wanted <input type="number" name="quantity" value="{{ item.quantity }}" min="1" required></label>
+                    <label>How often should this become available again?
+                      <select name="renewal_months">
+                        <option value="" {% if item.renewal_months.is_none() %}selected{% endif %}>Never (one-time)</option>
+                        <option value="6" {% if item.renewal_months == Some(6) %}selected{% endif %}>Every 6 months</option>
+                        <option value="12" {% if item.renewal_months == Some(12) %}selected{% endif %}>Every 12 months</option>
+                      </select>
+                      <small>Claims count toward the limit for the selected interval. Availability returns as older claims pass out of that interval.</small>
+                    </label>
+                    <p class="field-help">The quantity is the maximum number of claims in each selected period.</p>
+                  </fieldset>
+                  <p class="notice">Changing this can change availability now. Existing claims are kept. Limits apply to claims in each rolling period, not to a birthday or holiday.</p>
+                </fieldset>
+                <fieldset><legend>Optional details</legend>
+                  <div class="price-fields"><label>Price <input type="number" name="price" value="{{ item.price_input }}" min="0" step="0.01"></label>
+                    <label>Currency <input name="currency" value="{{ item.currency }}" minlength="3" maxlength="3" required></label></div>
+                  <label>Product link <input type="url" name="product_url" value="{{ item.product_url.as_deref().unwrap_or_default() }}" maxlength="2048"></label>
+                  <label class="check-field"><input type="checkbox" name="unlimited" value="yes" data-unlimited-toggle {% if item.unlimited %}checked{% endif %}><span><strong>Unlimited availability</strong><small>Visitors can always claim more. Quantity and renewal are ignored.</small></span></label>
+                </fieldset>
+              </div>
+              <div class="edit-footer">
+                <div><button type="button" class="button-secondary" data-cancel-edit>Cancel</button><button type="submit">Save item</button></div>
+              </div>
+        </form>
+        <details class="reopen-confirm">
+          <summary>Reopen availability…</summary>
+          <section class="reopen-panel" aria-labelledby="reopen-title-{{ item.id }}">
+            <h3 id="reopen-title-{{ item.id }}">Reopen availability for “{{ item.name }}”?</h3>
+            <p><strong>This cancels all active claims for this item.</strong></p>
+            <ul>
+              <li>Anyone who claimed it loses their claim, and their private management links will no longer work.</li>
+              <li>The full quantity can be claimed again right away.</li>
+              <li>You won’t see who or how many claims are canceled.</li>
+              <li>This can’t be undone.</li>
+            </ul>
+            <form method="post" action="/wishlists/{{ list.id }}/items/{{ item.id }}/reopen" data-reopen-form>
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="start" value="{{ list.page_start }}">
+              <label class="check-field"><input type="checkbox" name="confirmation" value="yes" required data-reopen-confirm>
+                <span>I understand this cancels every active claim for this item.</span></label>
+              <div class="reopen-actions">
+                <button type="button" class="button-secondary" data-close-reopen>Keep claims</button>
+                <button type="submit" class="button-danger" disabled data-reopen-submit>Reopen availability</button>
+              </div>
+            </form>
+          </section>
+        </details>
+        <details class="remove-confirm">
+          <summary>Remove item</summary>
+          <p>Visitors will no longer see this item. This cannot be undone.</p>
+          <form method="post" action="/wishlists/{{ list.id }}/items/{{ item.id }}/delete">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="start" value="{{ list.page_start }}"><button class="button-danger">Remove item</button>
+          </form>
+        </details>
+      </details>
+    </article>
+    {% else %}
+    <div class="empty-state"><h3>No gift ideas yet</h3><p>Add the first idea to start your list.</p></div>
+    {% endfor %}
+    {% if list.total_items > 0 %}
+    <div class="item-pagination">
+      <span>Showing {{ list.page_start + 1 }}–{{ list.page_start + list.items.len() }} of {{ list.total_items }} items</span>
+      <span>{% if list.has_previous_page %}<a class="button button-secondary" href="/account/wishlists/{{ list.id }}?start={{ list.previous_page_start }}">Previous items</a>{% endif %}
+        {% if list.has_next_page %}<a class="button button-secondary" href="/account/wishlists/{{ list.id }}?start={{ list.next_page_start }}">Show more items</a>{% endif %}</span>
+    </div>
+    {% endif %}
+  </section>
+
+  <details class="add-item-panel">
+    <summary>＋ Add an item</summary>
+    <form method="post" enctype="multipart/form-data" action="/wishlists/{{ list.id }}/items" class="item-add-form" data-photo-form>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="edit-columns">
+        <fieldset><legend>Essentials</legend>
+          <label>Item name <input name="name" maxlength="200" required></label>
+          <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+          <div class="item-photo-field"><label>Item photo (optional) <input type="file" name="photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-photo-input><small>JPG, PNG or WebP, up to 5 MB. Anyone with your list link can see it.</small></label><img class="item-photo photo-preview" alt="Preview of selected photo" data-photo-preview hidden><p class="photo-error" role="alert" hidden></p><p class="photo-upload-status" role="status" hidden></p></div>
+          <fieldset class="availability-fields" data-availability-fields>
+            <label class="quantity-field">Quantity wanted <input type="number" name="quantity" min="1" value="1" required></label>
+            <label>How often should this become available again?
+              <select name="renewal_months"><option value="" selected>Never (one-time)</option><option value="6">Every 6 months</option><option value="12">Every 12 months</option></select>
+              <small>Claims count toward the limit for the selected interval. Availability returns as older claims pass out of that interval.</small>
+            </label>
+            <p class="field-help">The quantity is the maximum number of claims in each selected period.</p>
+          </fieldset>
+        </fieldset>
+        <fieldset><legend>Optional details</legend>
+          <div class="price-fields"><label>Price <input type="number" name="price" min="0" step="0.01" placeholder="Optional"></label>
+            <label>Currency <input name="currency" value="GBP" minlength="3" maxlength="3" required></label></div>
+          <label>Product link <input type="url" name="product_url" maxlength="2048" placeholder="https://…"></label>
+          <label class="check-field"><input type="checkbox" name="unlimited" value="yes" data-unlimited-toggle><span><strong>Unlimited availability</strong><small>Visitors can always claim more. Quantity and renewal are ignored.</small></span></label>
+        </fieldset>
+      </div>
+      <button>Add item</button>
+    </form>
+  </details>
+  <p class="privacy-note"><svg class="privacy-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12v11H6z"/><path d="M12 14v3"/></svg> Gift claims are private. You will never see who claimed an item or the exact number of claims, so surprises stay surprises.</p>
+  <details class="danger-zone">
+    <summary>Delete wishlist</summary>
+    <details class="remove-confirm"><summary>Delete “{{ list.title }}”?</summary>
+      <p>This permanently removes the wishlist and all its items.</p>
+      <form method="post" action="/wishlists/{{ list.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger">Permanently delete wishlist</button></form>
+    </details>
+  </details>
+</main>
+<script src="/static/js/ui.js" defer></script>
+</body></html>

@@ -1,0 +1,35 @@
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://wishlist:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/wishlist
+      PORT: 3000
+      RP_ID: ${RP_ID:-localhost}
+      RP_ORIGIN: ${RP_ORIGIN:-http://localhost:3000}
+      IMAGE_STORAGE_PATH: /data/wishlist-images
+      RUST_LOG: wishlist=info,tower_http=info
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - wishlist_images:/data/wishlist-images
+    restart: unless-stopped
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: wishlist
+      POSTGRES_USER: wishlist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wishlist -d wishlist"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  postgres_data:
+  wishlist_images:

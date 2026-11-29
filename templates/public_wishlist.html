@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>{{ title }} · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body class="public-body">
+<header class="public-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a></header>
+<main class="public-page">
+  <p class="public-owner">A wishlist from {{ owner_name }}</p>
+  <h1>{{ title }}</h1>
+  {% if !description.is_empty() %}<p class="intro">{{ description }}</p>{% endif %}
+  {% if owner_view %}<div class="owner-preview-banner"><span>Previewing as a visitor. Claiming is turned off.</span><a href="/account/wishlists">Back to editing</a></div>
+  {% else %}<div class="privacy-banner">♙ &nbsp;Claims are private. {{ owner_name }} will not see who claimed what.</div>{% endif %}
+  {% if !error.is_empty() %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+  {% if claim_saved %}<p class="notice" role="status">Your claim is saved. For recurring items, the claim reserves availability for its selected interval, not forever.</p>{% endif %}
+  {% if !my_claims.is_empty() %}<section class="saved-claims" aria-labelledby="saved-claims-title"><div><p class="eyebrow">Saved in this browser</p><h2 id="saved-claims-title">Manage your claims</h2><p>Only claims made in this browser are shown here.</p></div>{% for claim in my_claims %}<article class="saved-claim"><div><strong>{{ claim.item_name }}</strong><p>Quantity: {{ claim.quantity }}</p></div><form method="post" action="/w/{{ public_id }}/claims/{{ claim.id }}/release" data-confirm-release><button class="button button-secondary" type="submit">Release claim</button></form></article>{% endfor %}<small>This functional cookie remembers claims on this browser. On a shared device, anyone using this browser can manage them.</small></section>{% endif %}
+  {% if released %}<p class="notice">Your claim was released.</p>{% endif %}
+  <section class="visitor-grid" aria-label="Wishlist items">
+    {% for item in items %}
+    <article class="visitor-card {% if !owner_view && !item.unlimited && item.remaining.unwrap_or(0) == 0 %}is-claimed{% endif %}">
+      {% if let Some(image_url) = item.image_url %}<img class="item-photo visitor-item-photo" src="{{ image_url }}" alt="Photo of {{ item.name }}" loading="lazy">{% endif %}
+      <div class="visitor-item-title"><h2>{{ item.name }}</h2>{% if let Some(price) = item.price_display %}<strong>{{ price }}</strong>{% endif %}</div>
+      {% if !item.description.is_empty() %}<p>{{ item.description }}</p>{% endif %}
+      {% if let Some(url) = item.product_url %}<p><a href="{{ url }}" target="_blank" rel="nofollow noopener noreferrer">View product ↗</a></p>{% endif %}
+      {% if owner_view %}
+        {% if item.unlimited %}<span class="badge badge-green">Always available</span>{% else %}<span class="badge">Available</span>{% endif %}
+        <p class="owner-preview-note">Availability here is for layout only. As the owner you never see claims.</p>
+      {% else if item.unlimited %}
+        <span class="badge badge-green">Always available</span>
+        {% if let Some(months) = item.renewal_months %}<small>Renews {{ months }} months after a claim</small>{% endif %}
+      {% else if item.remaining.unwrap_or(0) == 0 %}
+        {% if item.renewal_months.is_some() %}<span class="badge badge-amber">◷ Fully claimed for now</span><small>Availability returns over time</small>{% else %}<span class="badge">Fully claimed</span><small>One-time item</small>{% endif %}
+      {% else if item.remaining.unwrap_or(0) == item.requested %}
+        <span class="badge badge-green">Available</span>
+        {% if let Some(months) = item.renewal_months %}<small>Renews {{ months }} months after a claim</small>{% endif %}
+        {% if item.renewal_months.is_none() %}<small>One-time item</small>{% endif %}
+      {% else %}
+        <span class="badge badge-amber">{{ item.remaining.unwrap_or(0) }} of {{ item.requested }} left</span>
+        {% if let Some(months) = item.renewal_months %}<small>Renews {{ months }} months after a claim</small>{% endif %}
+      {% endif %}
+      <div class="visitor-card-action">
+        {% if !owner_view && (item.unlimited || item.remaining.unwrap_or(0) > 0) %}
+        <form method="post" action="/w/{{ public_id }}/claim">
+          <input type="hidden" name="item_id" value="{{ item.id }}">
+          <label>Quantity <input type="number" name="quantity" min="1" {% if !item.unlimited %}max="{{ item.remaining.unwrap_or(0) }}"{% else %}max="1000"{% endif %} value="1" required aria-describedby="claim-help-{{ item.id }}"></label>
+          <button type="submit">{% if !item.unlimited && item.remaining.unwrap_or(0) == 1 %}Claim this gift{% else %}Claim this gift{% endif %}</button>
+          <p class="quantity-error" role="alert" hidden></p><small id="claim-help-{{ item.id }}">We’ll remember this claim in this browser so you can manage it here.{% if let Some(months) = item.renewal_months %} Each claim holds availability for {{ months }} months, then that spot reopens.{% endif %}</small>
+        </form>
+        {% else if !owner_view %}<button disabled>{% if item.renewal_months.is_some() %}Not available right now{% else %}No longer available{% endif %}</button>{% endif %}
+      </div>
+    </article>
+    {% else %}<p class="empty-state">This wishlist is empty.</p>{% endfor %}
+  </section>
+</main><script src="/static/js/ui.js" defer></script></body></html>

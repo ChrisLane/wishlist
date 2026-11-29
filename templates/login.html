@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>Sign in · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body class="auth-body">
+<header class="auth-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a></header>
+<main class="auth-page">
+  <section class="auth-card"><h1>Sign in</h1><p class="intro">Use the passkey on this device. Your phone or computer will ask for a fingerprint, face or PIN. No username needed.</p>
+    <form id="login-form"><button class="button auth-primary" type="submit">⚿ &nbsp;Sign in with a passkey</button></form>
+    <p id="message" role="status"></p>
+  </section>
+  <section class="auth-card register-card"><h2>New here? Create an account</h2><p>You will create a passkey, then get a recovery kit to keep safe. No email and no password.</p>
+    <form id="auth-form">
+      <label>Your name <input name="display_name" maxlength="80" autocomplete="name" required><small>Shown on your shared lists.</small></label>
+      <label>Name this passkey <input name="passkey_name" maxlength="80" value="My passkey" required><small>Helps you tell your devices apart later.</small></label>
+      <button class="button-secondary" type="submit">Create account with a passkey</button>
+    </form><p id="registration-message" role="status"></p>
+  </section>
+  <section class="recovery-card"><h2>Lost your passkey?</h2><p>Use your recovery account name and <strong>one</strong> unused recovery code. Each code works once, then you can register a replacement passkey.</p>
+    <form method="post" action="/account/recovery">
+      <label>Recovery account name <input name="account_name" autocomplete="username" required></label>
+      <label>Recovery code <input name="code" autocomplete="off" placeholder="XXXX-XXXX" required><small>Not case sensitive. Dashes optional.</small></label>
+      <button class="button-secondary">Continue to replace my passkey</button>
+    </form>
+  </section>
+  <div id="recovery" class="recovery-kit" hidden></div>
+</main>
+<script src="/static/js/auth.js" defer></script><script src="/static/js/ui.js" defer></script>
+</body></html>

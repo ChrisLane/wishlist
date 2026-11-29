@@ -1,0 +1,31 @@
+services:
+  app:
+    build:
+      context: ..
+    environment:
+      DATABASE_URL: postgres://wishlist:backup-test-only@db:5432/wishlist
+      PORT: 3000
+      RP_ID: localhost
+      RP_ORIGIN: http://localhost:3000
+      IMAGE_STORAGE_PATH: /data/wishlist-images
+      RUST_LOG: wishlist=warn
+    volumes:
+      - wishlist_images:/data/wishlist-images
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: wishlist
+      POSTGRES_USER: wishlist
+      POSTGRES_PASSWORD: backup-test-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wishlist -d wishlist"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  wishlist_images:

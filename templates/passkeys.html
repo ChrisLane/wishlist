@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>Passkeys · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body>
+<header class="site-header">
+  <a class="brand" href="/account"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <nav aria-label="Main navigation"><a href="/account/wishlists">My wishlists</a><a class="nav-current" aria-current="page" href="/account">Account</a></nav>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <div class="header-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
+</header>
+<main class="page passkeys-page">
+  <a class="back-link" href="/account">‹ Account</a>
+  <div class="passkeys-heading"><div><h1>Passkeys</h1><p class="intro">Passkeys are how you sign in. Add one for each device you use.</p></div>
+    <button id="add-passkey" class="button" data-csrf="{{ csrf }}">＋ Add a passkey</button></div>
+  {% for key in passkeys %}
+  <article class="passkey-card">
+    <span class="passkey-icon" aria-hidden="true">⚿</span>
+    <div class="passkey-info"><h2>{{ key.name }} {% if only_one %}<span class="badge badge-amber">Only passkey</span>{% endif %}</h2>
+      <p>Added {{ key.created }} · Last used {{ key.last_used }}</p></div>
+    <div class="passkey-actions">
+      <details class="rename-passkey"><summary>Rename</summary>
+        <form method="post" action="/account/passkeys/{{ key.id }}/rename"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Passkey name <input name="name" value="{{ key.name }}" maxlength="80" required></label><button>Save name</button></form>
+      </details>
+      {% if !only_one %}
+      <details class="remove-passkey"><summary>Remove</summary>
+        <div class="confirm-panel"><h3>Remove “{{ key.name }}”?</h3><p>You will no longer be able to sign in with it.</p>
+          <form method="post" action="/account/passkeys/{{ key.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger">Remove passkey</button></form>
+          <button type="button" class="button-secondary" data-close-details>Keep passkey</button></div>
+      </details>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+  {% if only_one %}<aside class="notice notice-amber">Your only passkey cannot be removed. Add another one first, so you are never locked out. If you lose every passkey, you can recover with your recovery account name and an unused code.</aside>{% endif %}
+  <p id="message" role="status"></p>
+</main>
+<script src="/static/js/auth.js" defer></script><script src="/static/js/ui.js" defer></script>
+</body></html>

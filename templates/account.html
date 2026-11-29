@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>Your account · Wishlist</title>
+<link rel="stylesheet" href="/static/css/app.css"></head><body>
+<header class="site-header">
+  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <nav aria-label="Main navigation"><a href="/account/wishlists">My wishlists</a><a class="nav-current" aria-current="page" href="/account">Account</a></nav>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <div class="header-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
+</header>
+<main class="page account-page">
+  <div class="dashboard-heading"><div><p class="eyebrow">Account</p><h1>{{ display_name }}</h1><p class="intro">Manage your account and sign-in details.</p></div></div>
+  <section class="account-summary">
+    <div><span class="account-summary-icon" aria-hidden="true">⌑</span><div><h2>Recovery account name</h2><p>Keep this name together with your recovery codes. You’ll need both if you lose access to your passkeys.</p></div></div>
+    <code>{{ account_name }}</code>
+  </section>
+  <div class="account-link-grid">
+    <section class="aside-card account-link-card"><span class="account-summary-icon" aria-hidden="true">♙</span><span><strong>Display name</strong><small>{{ display_name }}</small></span></section>
+    <a class="aside-card account-link-card" href="/account/passkeys"><span class="account-summary-icon" aria-hidden="true">⚿</span><span><strong>Passkeys</strong><small>Add or remove the devices you use to sign in.</small></span><span aria-hidden="true">→</span></a>
+  </div>
+  <details class="account-delete-confirm account-delete-page"><summary>Delete account</summary>
+    <p>This permanently removes your account, wishlists, passkeys, and claims. This cannot be undone.</p>
+    <form method="post" action="/account/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger">Permanently delete account</button></form>
+  </details>
+</main></body></html>

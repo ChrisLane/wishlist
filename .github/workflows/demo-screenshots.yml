@@ -1,0 +1,44 @@
+name: Generate demo screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wishlist
+          POSTGRES_PASSWORD: wishlist-demo
+          POSTGRES_DB: wishlist
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wishlist -d wishlist"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://wishlist:wishlist-demo@localhost:5432/wishlist
+      GENERATE_DEMO_SCREENSHOTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wishlist-demo-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 30

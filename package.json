@@ -1,0 +1,17 @@
+{
+  "name": "wishlist-e2e",
+  "private": true,
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:local": "sh scripts/test-e2e-local.sh",
+    "test:backup:local": "sh scripts/test-backup-restore-local.sh",
+    "test:rust:local": "sh scripts/test-e2e-local.sh rust-tests",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:install": "playwright install chromium",
+    "screenshots": "playwright test --grep @screenshots",
+    "screenshots:local": "GENERATE_DEMO_SCREENSHOTS=1 sh scripts/test-e2e-local.sh screenshots"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0"
+  }
+}

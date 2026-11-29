@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex, nofollow"><title>Account recovery · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body class="auth-body">
+<header class="auth-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a></header>
+<main class="recovery-page">
+  <section class="recovery-card"><h1>Lost your passkey?</h1>
+    <p class="intro">Use your recovery account name and one unused recovery code. Each code works once. After signing in, register a replacement passkey.</p>
+    <form method="post" action="/account/recovery">
+      <label>Recovery account name <input name="account_name" autocomplete="username" required></label>
+      <label>Recovery code <input name="code" autocomplete="off" placeholder="XXXX-XXXX" required><small>Not case sensitive. Dashes optional.</small></label>
+      <button>Continue to replace my passkey</button>
+    </form>
+    <p><a href="/login">Back to sign in</a></p>
+  </section>
+</main></body></html>
