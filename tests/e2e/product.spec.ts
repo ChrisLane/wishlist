@@ -52,6 +52,40 @@ test("health checks and public entry points render", async ({ page }) => {
 
 test("owner creates and manages a list; visitor claims and releases a gift; owner can sign in again", async ({ page, browser }) => {
   await createAccount(page);
+
+  // Signup is closed after the bootstrap account; a signed-in member can
+  // create a one-time invite that allows exactly one new account.
+  const signupVisitor = await browser.newContext();
+  const signupPage = await signupVisitor.newPage();
+  await signupPage.goto("/register");
+  await expect(signupPage.getByRole("alert")).toContainText("Registration is invite-only");
+  await expect(signupPage.locator("#auth-form")).toHaveCount(0);
+
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  const inviteUrl = await page.getByLabel("New invite link").inputValue();
+  expect(inviteUrl).toMatch(/^\/register\?invite=[A-Za-z0-9_-]+$/);
+
+  await signupPage.goto(inviteUrl);
+  await expect(signupPage.locator("#auth-form")).toBeVisible();
+  await addVirtualAuthenticator(signupPage);
+  await signupPage.getByLabel("Your name").fill("Invited Family");
+  await signupPage.getByLabel("Name this passkey").fill("Family phone");
+  await signupPage.getByRole("button", { name: "Create account with a passkey" }).click();
+  await expect(signupPage.locator("#recovery")).toBeVisible();
+
+  // The registration page and registration endpoint both reject a consumed
+  // invite, so copying/replaying its URL cannot create another account.
+  await signupPage.goto(inviteUrl);
+  await expect(signupPage.getByRole("alert")).toContainText(/Registration is invite-only/i);
+  await expect(signupPage.locator("#auth-form")).toHaveCount(0);
+  const replay = await signupPage.request.post("/auth/register/start", {
+    data: { display_name: "Replay Attempt", invite_token: new URL(inviteUrl, signupPage.url()).searchParams.get("invite") },
+  });
+  expect(replay.status()).toBe(403);
+  await signupVisitor.close();
+
+  await page.goto("/account/wishlists");
   await expect(page.getByRole("heading", { name: /Good to see you, Taylor Giftgiver/ })).toBeVisible();
 
   await page.setViewportSize({ width: 375, height: 812 });

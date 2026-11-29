@@ -7,12 +7,15 @@
     <p class="eyebrow">Get started</p><h1>Create your account</h1>
     <p class="intro">No email or account name needed. Your passkey is your account access.</p>
     {% if !error.is_empty() %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}
+    {% if can_register %}
     <form id="auth-form">
+      <input type="hidden" name="invite_token" value="{{ invite_token }}">
       <label>Your name <input name="display_name" maxlength="80" autocomplete="name" required><small>Shown on your shared lists.</small></label>
       <label>Name this passkey <input name="passkey_name" maxlength="80" value="My passkey" required><small>Helps you tell your devices apart later.</small></label>
       <button type="submit">Create account with a passkey</button>
     </form>
     <p id="message" role="status"></p>
+    {% endif %}
     <p>Already registered? <a href="/login">Sign in</a></p>
   </section>
   <div id="recovery" class="recovery-kit" hidden></div>

@@ -173,6 +173,7 @@ pub fn router(
     Router::new()
         .route("/", get(home))
         .route("/register", get(register_page))
+        .route("/account/invites", post(create_registration_invite))
         .route("/login", get(login_page))
         .route("/auth/register/start", post(register_start))
         .route("/auth/register/finish", post(register_finish))
@@ -250,6 +251,8 @@ fn within_rate_limit(
 #[derive(Deserialize)]
 struct RegisterStart {
     display_name: String,
+    #[serde(default)]
+    invite_token: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,6 +266,8 @@ enum CeremonyState {
 #[template(path = "register.html")]
 struct AuthPage {
     error: String,
+    invite_token: String,
+    can_register: bool,
 }
 
 #[derive(Template)]
@@ -279,6 +284,7 @@ struct AccountPage {
     display_name: String,
     account_name: String,
     csrf: String,
+    invite_url: String,
 }
 
 struct PasskeySummary {
@@ -366,10 +372,70 @@ struct ItemSummary {
     image_url: Option<String>,
 }
 
-async fn register_page() -> Response {
+async fn register_page(
+    State(state): State<AppState>,
+    Query(query): Query<RegisterPageQuery>,
+) -> Response {
+    let bootstrap: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false);
+    let valid_invite =
+        !query.invite.is_empty() && invite_is_valid(&state.pool, &query.invite).await;
+    if !bootstrap && !valid_invite {
+        return render(AuthPage {
+            error: "Registration is invite-only. Ask a family member for a current invite link."
+                .to_owned(),
+            invite_token: String::new(),
+            can_register: false,
+        });
+    }
     render(AuthPage {
         error: String::new(),
+        invite_token: query.invite,
+        can_register: true,
     })
+}
+
+#[derive(Deserialize, Default)]
+struct RegisterPageQuery {
+    #[serde(default)]
+    invite: String,
+}
+
+async fn invite_is_valid(pool: &PgPool, token: &str) -> bool {
+    let Ok(secret) = URL_SAFE_NO_PAD.decode(token.as_bytes()) else {
+        return false;
+    };
+    if secret.len() != 32 {
+        return false;
+    }
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM registration_invites WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now())")
+        .bind(Sha256::digest(secret).to_vec()).fetch_one(pool).await.unwrap_or(false)
+}
+
+async fn create_registration_invite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
+        return Redirect::to("/login").into_response();
+    };
+    if !check_csrf_value(&form.csrf, &csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut secret = [0u8; 32];
+    OsRng.fill_bytes(&mut secret);
+    if sqlx::query("INSERT INTO registration_invites (token_hash, created_by, expires_at) VALUES ($1, $2, now() + interval '7 days')")
+        .bind(Sha256::digest(secret).to_vec()).bind(user_id).execute(&state.pool).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    Redirect::to(&format!(
+        "/account?invite={}",
+        URL_SAFE_NO_PAD.encode(secret)
+    ))
+    .into_response()
 }
 async fn login_page() -> Response {
     render(LoginPage)
@@ -396,6 +462,27 @@ async fn register_start(
     }
     if input.display_name.trim().is_empty() || input.display_name.chars().count() > 80 {
         return (StatusCode::BAD_REQUEST, "Invalid display name.").into_response();
+    }
+    let bootstrap: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false);
+    if !bootstrap {
+        let Ok(secret) = URL_SAFE_NO_PAD.decode(input.invite_token.as_bytes()) else {
+            return (StatusCode::FORBIDDEN, "A valid invite link is required.").into_response();
+        };
+        if secret.len() != 32 {
+            return (StatusCode::FORBIDDEN, "A valid invite link is required.").into_response();
+        }
+        let consumed = sqlx::query("UPDATE registration_invites SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now()")
+            .bind(Sha256::digest(secret).to_vec()).execute(&state.pool).await;
+        if !matches!(consumed, Ok(result) if result.rows_affected() == 1) {
+            return (
+                StatusCode::FORBIDDEN,
+                "This invite link is invalid, expired, or already used.",
+            )
+                .into_response();
+        }
     }
     let user_id = Uuid::new_v4();
     // Keep the generated legacy/recovery identifier within the schema's
@@ -915,7 +1002,11 @@ fn check_csrf_value(value: &str, expected: &[u8; 32]) -> bool {
             == 0
 }
 
-async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn account_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InviteDisplayQuery>,
+) -> Response {
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return Redirect::to("/login").into_response();
     };
@@ -930,9 +1021,20 @@ async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Resp
             display_name,
             account_name,
             csrf: URL_SAFE_NO_PAD.encode(csrf),
+            invite_url: if invite_is_valid(&state.pool, &query.invite).await {
+                format!("/register?invite={}", query.invite)
+            } else {
+                String::new()
+            },
         }),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+#[derive(Deserialize, Default)]
+struct InviteDisplayQuery {
+    #[serde(default)]
+    invite: String,
 }
 
 async fn wishlist_overview(state: AppState, headers: HeaderMap) -> Response {
@@ -3394,6 +3496,16 @@ mod tests {
             "recovery codes must be single-use"
         );
 
+        let registration_invite = {
+            let mut token = [0u8; 32];
+            OsRng.fill_bytes(&mut token);
+            token
+        };
+        sqlx::query("INSERT INTO registration_invites (token_hash, expires_at) VALUES ($1, now() + interval '7 days')")
+            .bind(Sha256::digest(registration_invite).to_vec())
+            .execute(&pool)
+            .await
+            .unwrap();
         let started = app
             .clone()
             .oneshot(
@@ -3403,7 +3515,8 @@ mod tests {
                     .header("content-type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
-                            "display_name": "WebAuthn Test"
+                            "display_name": "WebAuthn Test",
+                            "invite_token": URL_SAFE_NO_PAD.encode(registration_invite)
                         })
                         .to_string(),
                     ))
@@ -3512,6 +3625,61 @@ mod tests {
                 .unwrap()
                 .simple()
             ))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn registration_invites_reject_expired_and_consumed_tokens() {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            return;
+        };
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&database_url)
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let valid_secret = {
+            let mut secret = [0u8; 32];
+            OsRng.fill_bytes(&mut secret);
+            secret
+        };
+        let valid_hash = Sha256::digest(valid_secret).to_vec();
+        sqlx::query("INSERT INTO registration_invites (token_hash, expires_at) VALUES ($1, now() + interval '7 days')")
+            .bind(&valid_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let valid_token = URL_SAFE_NO_PAD.encode(valid_secret);
+        assert!(invite_is_valid(&pool, &valid_token).await);
+
+        let consumed = sqlx::query("UPDATE registration_invites SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now()")
+            .bind(&valid_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(consumed.rows_affected(), 1);
+        assert!(!invite_is_valid(&pool, &valid_token).await);
+
+        let expired_secret = {
+            let mut secret = [0u8; 32];
+            OsRng.fill_bytes(&mut secret);
+            secret
+        };
+        let expired_hash = Sha256::digest(expired_secret).to_vec();
+        sqlx::query("INSERT INTO registration_invites (token_hash, created_at, expires_at) VALUES ($1, now() - interval '2 days', now() - interval '1 day')")
+            .bind(&expired_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!invite_is_valid(&pool, &URL_SAFE_NO_PAD.encode(expired_secret)).await);
+
+        sqlx::query("DELETE FROM registration_invites WHERE token_hash IN ($1, $2)")
+            .bind(valid_hash)
+            .bind(expired_hash)
             .execute(&pool)
             .await
             .unwrap();

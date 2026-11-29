@@ -112,8 +112,12 @@ CI uses PostgreSQL as a service, then runs formatting, Clippy, Rust tests, the D
 
 ## Change workflow for agents
 
+For application behavior changes, also follow `.agents/skills/behavior-testing/SKILL.md`.
+
 1. Read nearby route, template, and test code before making changes.
 2. Keep behavior in server-rendered forms where possible; preserve accessible labels, semantic headings, keyboard interactions, and progressive enhancement.
 3. Add or update a Playwright test for user-visible behavior and Rust tests for lower-level invariants.
-4. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `npm run test:e2e:local` for changes that affect app behavior.
-5. Review the final diff and report which checks completed. If a required tool or environment is unavailable, state that explicitly rather than implying the check passed.
+   - Tests must exercise the behavior changed, not merely pass an existing broad regression suite. For access-control changes, assert both allowed and denied paths, including replay/expiry where applicable.
+   - Before reporting a feature as tested, confirm the new or updated test actually runs in the invoked test command; report any untested scenarios explicitly.
+4. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `npm run test:e2e:local` for changes that affect app behavior. Run `npm run test:rust:local` when adding/changing Rust database invariants.
+5. Review the final diff and test output, confirming the relevant behavior-specific test passed. Report which checks completed and any coverage gaps. If a required tool or environment is unavailable, state that explicitly rather than implying the check passed.
