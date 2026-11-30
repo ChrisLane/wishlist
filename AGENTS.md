@@ -77,6 +77,14 @@ cargo clippy --all-targets -- -D warnings
 npm run test:rust:local
 ```
 
+Whenever a SQL migration changes, update the pre-migration compatibility scenario in `scripts/test-backup-restore-local.sh` to cover the new latest migration, then run:
+
+```sh
+npm run test:backup:local
+```
+
+Do not commit or push a migration change until this backup/restore test passes. CI runs this check as well, but CI is not a substitute for the local pre-push verification.
+
 `test:rust:local` provisions the same fresh E2E-only database and runs all Rust tests; it never uses the normal development database. For an already-provisioned, dedicated database, the direct command is:
 
 ```sh
@@ -120,4 +128,4 @@ For application behavior changes, also follow `.agents/skills/behavior-testing/S
    - Tests must exercise the behavior changed, not merely pass an existing broad regression suite. For access-control changes, assert both allowed and denied paths, including replay/expiry where applicable.
    - Before reporting a feature as tested, confirm the new or updated test actually runs in the invoked test command; report any untested scenarios explicitly.
 4. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `npm run test:e2e:local` for changes that affect app behavior. Run `npm run test:rust:local` when adding/changing Rust database invariants.
-5. Review the final diff and test output, confirming the relevant behavior-specific test passed. Report which checks completed and any coverage gaps. If a required tool or environment is unavailable, state that explicitly rather than implying the check passed.
+5. Before committing or pushing, review the final diff and test output, confirm all checks required by the changed files passed—including `npm run test:backup:local` for migration changes—and verify the relevant behavior-specific test actually ran. Report which checks completed and any coverage gaps. If a required tool or environment is unavailable, state that explicitly rather than implying the check passed.

@@ -12,6 +12,7 @@ For every behavior change:
 3. For browser-facing changes, add Playwright coverage for the user journey and relevant failure/replay paths. For lower-level validation or database invariants, add Rust tests as well.
 4. Use only the disposable test infrastructure described in `AGENTS.md`; never point tests at a normal development, staging, or production database.
 5. Run the new test through the documented local test command, inspect its output, and state precisely what passed and what remains untested.
+6. If the change adds or modifies a SQL migration, update the backup compatibility fixture and run `npm run test:backup:local`. Do not commit or push the migration unless this check passes.
 
 For registration invites, coverage should include:
 
