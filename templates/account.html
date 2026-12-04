@@ -31,7 +31,13 @@
     {% endif %}
   </section>
   <details class="account-delete-confirm account-delete-page"><summary>Delete account</summary>
-    <p>This permanently removes your account, wishlists, passkeys, and claims. This cannot be undone.</p>
-    <form method="post" action="/account/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger">Permanently delete account</button></form>
+    <details class="remove-confirm"><summary>Confirm account deletion</summary>
+      <p>This permanently removes your account, wishlists, passkeys, and claims. This cannot be undone.</p>
+      <form method="post" action="/account/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="check-field"><input type="checkbox" name="confirmation" value="yes" required><span>I understand that deleting my account is permanent.</span></label>
+        <button class="button-danger">Permanently delete account</button>
+      </form>
+    </details>
   </details>
 </main></body></html>

@@ -312,6 +312,11 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
   await expect(page.getByRole("link", { name: "Passkeys" })).toBeVisible();
   await expect(page.getByText("Delete account", { exact: true })).toBeVisible();
+  const deleteCsrf = await page.locator('form[action="/account/delete"] input[name="csrf"]').inputValue();
+  const unconfirmedDelete = await page.request.post("/account/delete", {
+    form: { csrf: deleteCsrf },
+  });
+  expect(unconfirmedDelete.status()).toBe(422);
   await page.getByRole("link", { name: "Passkeys" }).click();
   await expect(page).toHaveURL(/\/account\/passkeys$/);
   await expect(page.getByRole("link", { name: "‹ Account" })).toBeVisible();
@@ -321,4 +326,11 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.getByRole("button", { name: /Sign in with a passkey/i }).click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
+  await page.getByText("Delete account", { exact: true }).click();
+  await page.getByText("Confirm account deletion", { exact: true }).click();
+  const confirmation = page.getByLabel("I understand that deleting my account is permanent.");
+  await expect(confirmation).not.toBeChecked();
+  await confirmation.check();
+  await page.getByRole("button", { name: "Permanently delete account" }).click();
+  await expect(page).toHaveURL("/");
 });

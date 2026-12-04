@@ -1475,13 +1475,16 @@ async fn recover_account(
 async fn delete_account(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(form): Form<CsrfForm>,
+    Form(form): Form<DeleteAccountForm>,
 ) -> Response {
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return Redirect::to("/login").into_response();
     };
     if !check_csrf_value(&form.csrf, &csrf) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if form.confirmation != "yes" {
+        return StatusCode::BAD_REQUEST.into_response();
     }
     if sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
@@ -1499,6 +1502,12 @@ async fn delete_account(
         ),
     );
     response
+}
+
+#[derive(Deserialize)]
+struct DeleteAccountForm {
+    csrf: String,
+    confirmation: String,
 }
 
 async fn account_wishlists(State(state): State<AppState>, headers: HeaderMap) -> Response {
