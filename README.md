@@ -34,7 +34,14 @@ Regenerate these README images locally with `npm run screenshots:local`. This us
 
 ## Deployment
 
-The Compose deployment persists PostgreSQL data in the `postgres_data` named volume. Keep `.env` private and use a long random URL-safe database password (`openssl rand -hex 32` is suitable). Compose intentionally refuses to start without `POSTGRES_PASSWORD`. Set `RP_ID` to the public DNS relying-party domain (for example `wishlist.example.org`) and `RP_ORIGIN` to the exact HTTPS origin (for example `https://wishlist.example.org`) before allowing account creation. Put the app behind a TLS-terminating reverse proxy; WebAuthn requires a secure origin outside localhost.
+The Compose deployment stores PostgreSQL data and uploaded photos in the external Docker volumes `wishlist_postgres_data` and `wishlist_wishlist_images`. Because they are external, `docker compose down --volumes` will not remove them. This protects persistent app data from routine Compose cleanup; it is not a backup, so keep regular off-host backups. On a fresh host, create the volumes once before starting Compose:
+
+```sh
+docker volume create wishlist_postgres_data
+docker volume create wishlist_wishlist_images
+```
+
+Keep `.env` private and use a long random URL-safe database password (`openssl rand -hex 32` is suitable). Compose intentionally refuses to start without `POSTGRES_PASSWORD`. Set `RP_ID` to the public DNS relying-party domain (for example `wishlist.example.org`) and `RP_ORIGIN` to the exact HTTPS origin (for example `https://wishlist.example.org`) before allowing account creation. Put the app behind a TLS-terminating reverse proxy; WebAuthn requires a secure origin outside localhost.
 
 The application image is published to GitHub Container Registry (`ghcr.io/<owner>/<repo>`) on pushes to `main` and version tags (`v*`). A private GitHub repository produces a private package by default; grant the deployment host access to that package and authenticate with a read-only GitHub token.
 

@@ -32,4 +32,8 @@ services:
     restart: unless-stopped
 volumes:
   postgres_data:
+    external: true
+    name: wishlist_postgres_data
   wishlist_images:
+    external: true
+    name: wishlist_wishlist_images
