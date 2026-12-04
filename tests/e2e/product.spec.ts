@@ -44,10 +44,13 @@ test("health checks and public entry points render", async ({ page }) => {
   expect(ready.ok()).toBeTruthy();
 
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /Create your wishlist/i })).toBeVisible();
-  await page.getByRole("link", { name: /Sign in/i }).click();
+  await expect(page.getByRole("link", { name: "Sign in" }).first()).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("button", { name: /Sign in with a passkey/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New here?" })).toBeVisible();
+  await expect(page.getByText(/Wishlist is by invitation/i)).toBeVisible();
+  await expect(page.locator("#auth-form")).toHaveCount(0);
 });
 
 test("owner creates and manages a list; visitor claims and releases a gift; owner can sign in again", async ({ page, browser }) => {
@@ -62,9 +65,20 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(signupPage.locator("#auth-form")).toHaveCount(0);
 
   await page.goto("/account");
+  const regenerationStart = await page.request.post("/auth/recovery-codes/start");
+  expect(regenerationStart.status()).toBe(403);
+  await page.getByRole("button", { name: "Regenerate recovery codes" }).click();
+  await expect(page.getByRole("heading", { name: "Your new recovery codes" })).toBeVisible();
+  await expect(page.locator(".recovery-regenerated .code-grid li")).toHaveCount(10);
+  await expect(page.locator(".recovery-regenerated")).toContainText(/Recovery account name/);
+  await expect(page.locator(".recovery-regenerated .recovery-tools button", { hasText: "Copy name and codes" })).toBeVisible();
+  await expect(page.locator(".recovery-regenerated a[download='wishlist-recovery.txt']")).toBeVisible();
+  await expect(page.locator(".recovery-regenerated .recovery-tools button", { hasText: "Print" })).toBeVisible();
+  await expect(page.getByText(/previous codes no longer work/i)).toBeVisible();
   await page.getByRole("button", { name: "Create invite link" }).click();
   const inviteUrl = await page.getByLabel("New invite link").inputValue();
-  expect(inviteUrl).toMatch(/^\/register\?invite=[A-Za-z0-9_-]+$/);
+  expect(inviteUrl).toMatch(/^https?:\/\/[^/]+\/register\?invite=[A-Za-z0-9_-]+$/);
+  expect(new URL(inviteUrl).origin).toBe(new URL(page.url()).origin);
 
   await signupPage.goto(inviteUrl);
   await expect(signupPage.locator("#auth-form")).toBeVisible();
@@ -86,7 +100,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await signupVisitor.close();
 
   await page.goto("/account/wishlists");
-  await expect(page.getByRole("heading", { name: /Good to see you, Taylor Giftgiver/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Welcome, Taylor Giftgiver/ })).toBeVisible();
 
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.locator(".mobile-nav > summary")).toBeVisible();
@@ -97,7 +111,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByRole("button", { name: "Create wishlist" }).first().click();
+  await page.locator(".first-list-create > summary").click();
   await expect(page.getByLabel("List name")).toBeFocused();
   await page.getByLabel("List name").fill("Birthday ideas");
   await page.getByLabel("Description").fill("A few thoughtful ideas for my birthday.");
@@ -152,7 +166,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await addForm.getByRole("button", { name: "Add item" }).click();
   const item = page.locator(".owner-item").first();
   await expect(item).toContainText("Qty 2");
-  await expect(item).toContainText("GBP 42.50");
+  await expect(item).toContainText("£42.50");
   await expect(item.locator(".owner-item-photo")).toBeVisible();
   const originalPhotoUrl = await item.locator(".owner-item-photo").getAttribute("src");
   const originalPhotoResponse = await page.context().request.get(new URL(originalPhotoUrl!, page.url()).href);

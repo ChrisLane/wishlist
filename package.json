@@ -4,6 +4,10 @@
   "scripts": {
     "test:e2e": "playwright test",
     "test:e2e:local": "sh scripts/test-e2e-local.sh",
+    "test:visual": "VISUAL_FIXTURE_TESTS=1 playwright test --grep @visual",
+    "test:visual:update": "VISUAL_FIXTURE_TESTS=1 playwright test --grep @visual --update-snapshots",
+    "test:visual:local": "sh scripts/test-e2e-local.sh test:visual",
+    "test:visual:update:local": "sh scripts/test-e2e-local.sh test:visual:update",
     "test:backup:local": "sh scripts/test-backup-restore-local.sh",
     "test:rust:local": "sh scripts/test-e2e-local.sh rust-tests",
     "test:e2e:ui": "playwright test --ui",

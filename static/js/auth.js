@@ -132,6 +132,93 @@ if (login) login.addEventListener("submit", async event => {
   catch (error) { document.querySelector("#message").textContent = error.message || "Sign in failed."; }
   finally { button.disabled = false; }
 });
+const regenerateRecovery = document.querySelector("[data-regenerate-recovery]");
+if (regenerateRecovery) regenerateRecovery.addEventListener("click", async () => {
+  const section = regenerateRecovery.closest(".recovery-regenerate");
+  const message = section.querySelector("[data-recovery-message]");
+  regenerateRecovery.disabled = true;
+  try {
+    const started = await fetch("/auth/recovery-codes/start", {
+      method: "POST", credentials: "same-origin",
+      headers: {"x-csrf-token": section.dataset.recoveryCsrf}
+    });
+    if (!started.ok) throw new Error(await started.text());
+    const options = prepareOptions(await started.json());
+    const credential = await navigator.credentials.get({publicKey: options});
+    if (!credential) throw new Error("No passkey was selected.");
+    const completed = await fetch("/auth/recovery-codes/finish", {
+      method: "POST", credentials: "same-origin",
+      headers: {"content-type": "application/json", "x-csrf-token": section.dataset.recoveryCsrf},
+      body: JSON.stringify(credential.toJSON())
+    });
+    if (!completed.ok) throw new Error(await completed.text());
+    const {account_name: accountName, recovery_codes: codes} = await completed.json();
+    const output = document.querySelector(".recovery-regenerated");
+    const heading = document.createElement("h2");
+    heading.textContent = "Your new recovery codes";
+    const intro = document.createElement("p");
+    intro.className = "intro";
+    intro.textContent = "Save these details somewhere safe. Your previous codes no longer work.";
+    const kit = document.createElement("section");
+    kit.className = "recovery-kit-box";
+    const accountSection = document.createElement("div");
+    accountSection.className = "recovery-account-name";
+    const accountHeading = document.createElement("h2");
+    accountHeading.textContent = "1 · Recovery account name";
+    const accountValue = document.createElement("code");
+    accountValue.textContent = accountName;
+    accountSection.append(accountHeading, accountValue);
+    const codesSection = document.createElement("div");
+    codesSection.className = "recovery-codes";
+    const codesHeading = document.createElement("h2");
+    codesHeading.textContent = `2 · One-time recovery codes (${codes.length})`;
+    const list = document.createElement("ul");
+    list.className = "code-grid";
+    for (const code of codes) {
+      const item = document.createElement("li");
+      item.textContent = code;
+      list.append(item);
+    }
+    codesSection.append(codesHeading, list);
+    const bundle = `${accountName}\n${codes.join("\n")}\n`;
+    const controls = document.createElement("div");
+    controls.className = "recovery-tools";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy name and codes";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(bundle);
+        copy.textContent = "Copied";
+      } catch {
+        message.textContent = "Clipboard access was denied. Select the recovery name and codes to copy them.";
+      }
+    });
+    const download = document.createElement("a");
+    download.className = "button button-secondary";
+    download.href = URL.createObjectURL(new Blob([bundle], {type: "text/plain"}));
+    download.download = "wishlist-recovery.txt";
+    download.textContent = "Download .txt";
+    const print = document.createElement("button");
+    print.type = "button";
+    print.className = "button-secondary";
+    print.textContent = "Print";
+    print.addEventListener("click", () => window.print());
+    controls.append(copy, download, print);
+    kit.append(accountSection, codesSection, controls);
+    const warning = document.createElement("p");
+    warning.className = "recovery-guidance";
+    warning.textContent = "Each code works once. Keep the account name with these codes; they are shown only once.";
+    output.replaceChildren(heading, intro, kit, warning);
+    output.hidden = false;
+    message.textContent = "";
+    output.scrollIntoView({behavior: "smooth", block: "start"});
+  } catch (error) {
+    message.textContent = error.message || "Could not regenerate recovery codes.";
+  } finally {
+    regenerateRecovery.disabled = false;
+  }
+});
 const addPasskey = document.querySelector("#add-passkey");
 if (addPasskey) addPasskey.addEventListener("click", async () => {
   try {

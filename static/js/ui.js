@@ -184,6 +184,12 @@ document.querySelectorAll("[data-open-create]").forEach(button => {
   });
 });
 
+document.querySelectorAll(".first-list-create").forEach(details => {
+  details.addEventListener("toggle", () => {
+    if (details.open) details.querySelector("input[name=title]")?.focus();
+  });
+});
+
 document.querySelectorAll("[data-close-details]").forEach(button => {
   button.addEventListener("click", () => {
     const details = button.closest("details");

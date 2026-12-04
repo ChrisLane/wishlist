@@ -3,9 +3,9 @@
 <meta name="robots" content="noindex, nofollow"><title>{{ list.title }} · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
-  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a>
   <nav aria-label="Main navigation"><a class="nav-current" aria-current="page" href="/account/wishlists">My wishlists</a><a href="/account">Account</a></nav>
-  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a href="/account">{{ display_name }}</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a href="/account">Account</a><div class="mobile-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div></nav></details>
   <div class="header-account"><a href="/account">{{ display_name }}</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
 </header>
 <main class="page editor-page">
@@ -16,7 +16,7 @@
       {% if !list.description.is_empty() %}<p class="intro">{{ list.description }}</p>{% endif %}
       <div class="badge-row">
         {% if list.visibility == "password" %}<span class="badge badge-green">Password protected</span>{% else %}<span class="badge">Unlisted link</span>{% endif %}
-        <span class="badge">{{ list.total_items }} items</span>
+        <span class="badge">{{ list.total_items }} item{% if list.total_items != 1 %}s{% endif %}</span>
       </div>
     </div>
     <div class="editor-actions">
@@ -52,6 +52,7 @@
 
   <section class="gift-ideas" aria-labelledby="items-heading">
     <div class="section-heading"><h2 id="items-heading">Gift ideas <span>{{ list.total_items }}</span></h2></div>
+    <div class="gift-list">
     {% for item in list.items %}
     <article class="owner-item" id="item-{{ item.id }}">
       <div class="item-reorder" aria-label="Reorder {{ item.name }}">
@@ -151,11 +152,12 @@
     {% endfor %}
     {% if list.total_items > 0 %}
     <div class="item-pagination">
-      <span>Showing {{ list.page_start + 1 }}–{{ list.page_start + list.items.len() }} of {{ list.total_items }} items</span>
+      <span>Showing {{ list.page_start + 1 }}–{{ list.page_start + list.items.len() }} of {{ list.total_items }} item{% if list.total_items != 1 %}s{% endif %}</span>
       <span>{% if list.has_previous_page %}<a class="button button-secondary" href="/account/wishlists/{{ list.id }}?start={{ list.previous_page_start }}">Previous items</a>{% endif %}
         {% if list.has_next_page %}<a class="button button-secondary" href="/account/wishlists/{{ list.id }}?start={{ list.next_page_start }}">Show more items</a>{% endif %}</span>
     </div>
     {% endif %}
+    </div>
   </section>
 
   <details class="add-item-panel">

@@ -3,9 +3,9 @@
 <meta name="robots" content="noindex, nofollow"><title>Your account · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
-  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a>
   <nav aria-label="Main navigation"><a href="/account/wishlists">My wishlists</a><a class="nav-current" aria-current="page" href="/account">Account</a></nav>
-  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><div class="mobile-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div></nav></details>
   <div class="header-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
 </header>
 <main class="page account-page">
@@ -17,7 +17,7 @@
   <div class="account-link-grid">
     <form class="aside-card account-link-card display-name-form" method="post" action="/account/display-name">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label><strong>Display name</strong><input name="display_name" value="{{ display_name }}" maxlength="80" autocomplete="name" required></label>
+      <label><span class="display-name-heading">Display name</span><input name="display_name" value="{{ display_name }}" maxlength="80" autocomplete="name" required></label>
       <button type="submit">Save name</button>
     </form>
     <a class="aside-card account-link-card" href="/account/passkeys"><span class="account-summary-icon" aria-hidden="true">⚿</span><span><strong>Passkeys</strong><small>Add or remove the devices you use to sign in.</small></span><span aria-hidden="true">→</span></a>
@@ -30,6 +30,16 @@
     <form method="post" action="/account/invites"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Create invite link</button></form>
     {% endif %}
   </section>
+  <section class="account-summary recovery-regenerate" data-recovery-csrf="{{ csrf }}">
+    <div class="recovery-regenerate-main">
+      <div><span class="account-summary-icon" aria-hidden="true">⌑</span><div><h2>Recovery codes</h2><p>Lost or used your codes? Verify with a passkey to replace them. Old codes will stop working.</p></div></div>
+      <button type="button" data-regenerate-recovery>Regenerate recovery codes</button>
+    </div>
+    <div class="recovery-actions">
+      <p role="status" aria-live="polite" data-recovery-message></p>
+    </div>
+  </section>
+  <section class="recovery-regenerated" hidden aria-live="polite"></section>
   <section class="account-delete-page" aria-labelledby="danger-zone-title">
     <p class="eyebrow" id="danger-zone-title">Danger zone</p>
     <details class="account-delete-confirm">
@@ -51,4 +61,4 @@
       </div>
     </details>
   </section>
-</main><script src="/static/js/ui.js" defer></script></body></html>
+</main><script src="/static/js/ui.js" defer></script><script src="/static/js/auth.js" defer></script></body></html>

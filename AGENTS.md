@@ -108,6 +108,16 @@ CI uses PostgreSQL as a service, then runs formatting, Clippy, Rust tests, the D
 - `docs/screenshots/`: README demo images produced by `npm run screenshots:local`.
 - `compose/` and `scripts/test-e2e-local.sh`: disposable local test infrastructure.
 
+## Design fidelity and visual verification
+
+- When a supplied design reference exists, treat its HTML/CSS and screenshots as the specification, not inspiration. Inspect the reference and the existing templates/styles before editing; preserve its layout, spacing, typography, colors, and responsive behavior rather than redesigning it.
+- Keep design references separate from generated product/demo screenshots. Store references under `designs/<screen>/` with the source files and screenshots, and record viewport dimensions for each screenshot. Do not overwrite or alter reference images.
+- Reuse the existing CSS tokens and components when that does not reduce fidelity. If a reference is ambiguous or conflicts with the app's existing patterns, ask before inventing a visual decision.
+- For user-visible UI changes, inspect the rendered page in Chromium at the reference viewport. Compare the implementation against the reference and fix the largest layout, spacing, typography, color, and overflow differences before considering the work done. Do not claim visual verification unless the rendered page was actually inspected.
+- **Visual completion gate:** Never report a UI fix complete based only on code review, passing assertions, or refreshed snapshots. Capture and open the screenshot for the exact changed state (including error/empty/success states when relevant), inspect its layout and text placement, and compare it with the supplied reference. Add a state-specific screenshot assertion and geometry/content checks where practical. If the screenshot has not been opened and visually checked, the work is not complete.
+- Use Playwright visual assertions for stable, intentionally maintained baselines. Update a baseline only when the visual change is intentional and reviewed; do not use generated `docs/screenshots/` demo images as design references or visual baselines.
+- Keep screenshot tests deterministic: use fixed viewport sizes, stable test data, and disable animations where appropriate. Cover responsive layouts when a reference exists. Report when no reference image is available and visual comparison therefore could not be performed.
+
 ## Product/security invariants
 
 - Passkeys are username-less for normal sign-in. Recovery name and one-time codes are shown only at issuance/recovery.

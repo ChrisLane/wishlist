@@ -3,17 +3,18 @@
 <meta name="robots" content="noindex, nofollow"><title>My wishlists · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
-  <a class="brand" href="/account"><span class="brand-mark" aria-hidden="true">♡</span> Wishlist</a>
+  <a class="brand" href="/account"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a>
   <nav aria-label="Main navigation"><a class="nav-current" aria-current="page" href="/account/wishlists">My wishlists</a><a href="/account">Account</a></nav>
-  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a aria-current="page" href="/account/wishlists">My wishlists</a><a href="/account">Account</a><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a aria-current="page" href="/account/wishlists">My wishlists</a><a href="/account">Account</a><div class="mobile-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div></nav></details>
   <div class="header-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
 </header>
 <main class="page dashboard-page">
   <div class="dashboard-heading">
-    <div><h1>Good to see you, {{ display_name }}</h1>
+    <div><h1>{% if lists.is_empty() %}Welcome{% else %}Good afternoon{% endif %}, {{ display_name }}</h1>
       {% if lists.is_empty() %}<p class="intro">Your account is ready. Let’s make your first list.</p>
       {% else %}<p class="intro">You have {{ lists.len() }} wishlist{% if lists.len() != 1 %}s{% endif %} with {{ total_items }} gift ideas in total.</p>{% endif %}
     </div>
+    {% if !lists.is_empty() %}
     <details class="create-list">
       <summary class="button">＋ Create wishlist</summary>
       <form method="post" action="/wishlists">
@@ -23,13 +24,22 @@
         <button>Create wishlist</button>
       </form>
     </details>
+    {% endif %}
   </div>
   {% if lists.is_empty() %}
   <section class="first-list-card">
-    <div class="gift-icon" aria-hidden="true">♡</div>
+    <div class="gift-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></div>
     <h2>Start your first wishlist</h2>
     <p>Gather gift ideas in one place, share a link, and let friends and family claim what they would like to give.</p>
-    <button type="button" class="button" data-open-create>Create wishlist</button>
+    <details class="create-list first-list-create">
+      <summary class="button">＋ Create wishlist</summary>
+      <form method="post" action="/wishlists">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>List name <input name="title" maxlength="160" required placeholder="e.g. Birthday ideas"></label>
+        <label>Description <textarea name="description" maxlength="5000" placeholder="A little context for your guests (optional)"></textarea></label>
+        <button>Create wishlist</button>
+      </form>
+    </details>
     <ol><li>Add a few gift ideas</li><li>Share the link with people you trust</li><li>They claim quietly, you stay surprised</li></ol>
   </section>
   {% else %}
@@ -52,6 +62,7 @@
     </div>
   </section>
   {% endif %}
+  {% if !lists.is_empty() %}<p class="privacy-note"><svg class="privacy-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12v11H6z"/><path d="M12 14v3"/></svg> Gift claims stay private. You never see who claimed what, or how many.</p>{% endif %}
   <p class="copy-feedback global-copy-feedback" role="status"></p>
 </main>
 <script src="/static/js/ui.js" defer></script>

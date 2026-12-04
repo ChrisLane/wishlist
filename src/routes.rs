@@ -31,8 +31,8 @@ use std::{
 use tower_http::services::ServeDir;
 use uuid::Uuid;
 use webauthn_rs::prelude::{
-    DiscoverableAuthentication, DiscoverableKey, Passkey, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential,
+    DiscoverableAuthentication, DiscoverableKey, Passkey, PasskeyAuthentication,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
 };
 
 #[derive(Template)]
@@ -187,6 +187,8 @@ pub fn router(
         .route("/account/passkeys", get(passkeys_page))
         .route("/account/passkeys/{id}/remove", post(remove_passkey))
         .route("/account/passkeys/{id}/rename", post(rename_passkey))
+        .route("/auth/recovery-codes/start", post(recovery_codes_start))
+        .route("/auth/recovery-codes/finish", post(recovery_codes_finish))
         .route("/account/recovery", get(recovery_page))
         .route("/account/recovery", post(recover_account))
         .route("/account/delete", post(delete_account))
@@ -261,6 +263,7 @@ struct RegisterStart {
 enum CeremonyState {
     Registration(PasskeyRegistration),
     Authentication(DiscoverableAuthentication),
+    PasskeyAuthentication(PasskeyAuthentication),
 }
 
 #[derive(Template)]
@@ -1023,13 +1026,37 @@ async fn account_page(
             account_name,
             csrf: URL_SAFE_NO_PAD.encode(csrf),
             invite_url: if invite_is_valid(&state.pool, &query.invite).await {
-                format!("/register?invite={}", query.invite)
+                absolute_invite_url(&headers, &query.invite)
             } else {
                 String::new()
             },
         }),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+fn absolute_invite_url(headers: &HeaderMap, token: &str) -> String {
+    let host = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .filter(|host| !host.is_empty());
+    let Some(host) = host else {
+        return format!("/register?invite={token}");
+    };
+    let forwarded_proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|scheme| matches!(*scheme, "http" | "https"));
+    let scheme = forwarded_proto.unwrap_or(
+        if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+            "http"
+        } else {
+            "https"
+        },
+    );
+    format!("{scheme}://{host}/register?invite={token}")
 }
 
 #[derive(Deserialize)]
@@ -1300,6 +1327,168 @@ async fn add_passkey_finish(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     Json(serde_json::json!({"ok": true})).into_response()
+}
+
+async fn recovery_codes_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(value) = headers.get("x-csrf-token").and_then(|v| v.to_str().ok()) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if !check_csrf_value(value, &csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let rows = match sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(
+        "SELECT credential_id, public_key FROM passkeys WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(rows) if !rows.is_empty() => rows,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "Add a passkey before regenerating recovery codes.",
+            )
+                .into_response();
+        }
+    };
+    let mut passkeys = Vec::with_capacity(rows.len());
+    for (_, bytes) in &rows {
+        let Ok(passkey) = serde_json::from_slice::<Passkey>(bytes) else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        passkeys.push(passkey);
+    }
+    let (options, authentication) = match state.webauthn.start_passkey_authentication(&passkeys) {
+        Ok(value) => value,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let challenge_id = match save_ceremony(
+        &state.pool,
+        Some(user_id),
+        "authentication",
+        CeremonyState::PasskeyAuthentication(authentication),
+        &options,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let mut response = Json(options).into_response();
+    response.headers_mut().insert(
+        axum::http::header::SET_COOKIE,
+        HeaderValue::from_str(&format!(
+            "wishlist_pending={user_id}.{challenge_id}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=600"
+        )).unwrap(),
+    );
+    response
+}
+
+async fn recovery_codes_finish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(value): Json<Value>,
+) -> Response {
+    let Some((user_id, challenge_id)) = pending_ceremony(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some((session_user, csrf)) = authenticated_user(&state.pool, &headers).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if session_user != user_id {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(value_csrf) = headers.get("x-csrf-token").and_then(|v| v.to_str().ok()) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if !check_csrf_value(value_csrf, &csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(state_data) =
+        load_ceremony(&state.pool, user_id, "authentication", challenge_id).await
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(CeremonyState::PasskeyAuthentication(authentication)) =
+        serde_json::from_slice::<CeremonyState>(&state_data)
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(credential) = serde_json::from_value::<PublicKeyCredential>(value) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let result = match state
+        .webauthn
+        .finish_passkey_authentication(&credential, &authentication)
+    {
+        Ok(result) => result,
+        Err(_) => {
+            return (StatusCode::UNAUTHORIZED, "Passkey verification failed.").into_response();
+        }
+    };
+    let Some(id) = serde_json::to_value(&credential)
+        .ok()
+        .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_owned))
+        .and_then(|id| URL_SAFE_NO_PAD.decode(id.as_bytes()).ok())
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let stored: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT public_key FROM passkeys WHERE user_id = $1 AND credential_id = $2",
+    )
+    .bind(user_id)
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(stored) = stored else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(mut passkey) = serde_json::from_slice::<Passkey>(&stored) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    passkey.update_credential(&result);
+    let Ok(encoded_passkey) = serde_json::to_vec(&passkey) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let mut tx = match state.pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let account_name =
+        sqlx::query_scalar::<_, String>("SELECT account_name FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .ok()
+            .flatten();
+    let Some(account_name) = account_name else {
+        let _ = tx.rollback().await;
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1").bind(user_id)
+        .execute(&mut *tx).await.is_err()
+        || sqlx::query("UPDATE passkeys SET public_key = $3, last_used_at = now() WHERE user_id = $1 AND credential_id = $2")
+            .bind(user_id).bind(&id).bind(encoded_passkey).execute(&mut *tx).await.is_err() {
+        let _ = tx.rollback().await;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let codes = match insert_recovery_codes(&mut tx, user_id).await {
+        Ok(codes) => codes,
+        Err(_) => {
+            let _ = tx.rollback().await;
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    if tx.commit().await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    Json(serde_json::json!({"account_name": account_name, "recovery_codes": codes})).into_response()
 }
 
 async fn remove_passkey(
@@ -1610,8 +1799,7 @@ async fn wishlist_detail(
                 price_input: price_minor
                     .map(|amount| minor_to_input(amount, &currency))
                     .unwrap_or_default(),
-                price_display: price_minor
-                    .map(|amount| format!("{currency} {}", minor_to_input(amount, &currency))),
+                price_display: price_minor.map(|amount| format_price(amount, &currency)),
                 image_url: image_key
                     .map(|_| format!("/w/{}/items/{id}/photo", URL_SAFE_NO_PAD.encode(&public_id))),
             },
@@ -2062,6 +2250,14 @@ fn minor_to_input(value: i64, currency: &str) -> String {
     )
 }
 
+fn format_price(value: i64, currency: &str) -> String {
+    let amount = minor_to_input(value, currency);
+    match Currency::from_code(currency) {
+        Some(currency) => format!("{}{}", currency.symbol(), amount),
+        None => format!("{currency} {amount}"),
+    }
+}
+
 fn valid_currency(value: &str) -> bool {
     Currency::from_code(value).is_some()
 }
@@ -2455,8 +2651,7 @@ async fn public_wishlist(
                 unlimited,
                 renewal_months,
                 product_url,
-                price_display: price_minor
-                    .map(|amount| format!("{currency} {}", minor_to_input(amount, &currency))),
+                price_display: price_minor.map(|amount| format_price(amount, &currency)),
                 image_url: image_key
                     .map(|_| format!("/w/{}/items/{id}/photo", URL_SAFE_NO_PAD.encode(&public_id))),
                 remaining: if is_owner || unlimited {
@@ -3012,6 +3207,13 @@ mod tests {
         assert_eq!(parse_price("-1", "GBP"), None);
         assert_eq!(parse_price("1.234", "GBP"), None);
         assert_eq!(parse_price("1.1", "JPY"), None);
+    }
+
+    #[test]
+    fn prices_use_the_currency_symbol_for_display() {
+        assert_eq!(format_price(4_800, "GBP"), "£48.00");
+        assert_eq!(format_price(4_800, "USD"), "$48.00");
+        assert_eq!(format_price(100, "JPY"), "¥100");
     }
 
     #[test]
