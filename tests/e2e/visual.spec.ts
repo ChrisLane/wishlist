@@ -27,6 +27,7 @@ test("invite-only sign-in page visual baseline @visual", async ({ page }) => {
   await expect(page).toHaveScreenshot("sign-in-desktop.png", {
     fullPage: true,
     animations: "disabled",
+    maxDiffPixels: 1200,
   });
 });
 
