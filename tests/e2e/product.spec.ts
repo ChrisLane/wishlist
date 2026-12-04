@@ -299,6 +299,15 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Taylor Giftgiver" })).toBeVisible();
   await expect(page.getByText(/Recovery account name/)).toBeVisible();
+  const nameForm = page.locator('form[action="/account/display-name"]');
+  const csrf = await nameForm.locator('input[name="csrf"]').inputValue();
+  const invalidNameResponse = await page.request.post("/account/display-name", {
+    form: { csrf, display_name: "   " },
+  });
+  expect(invalidNameResponse.status()).toBe(400);
+  await nameForm.getByLabel("Display name").fill("Taylor G.");
+  await nameForm.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
   await expect(page.getByRole("link", { name: "Passkeys" })).toBeVisible();
   await expect(page.getByText("Delete account", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Passkeys" }).click();
@@ -309,5 +318,5 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.goto("/login");
   await page.getByRole("button", { name: /Sign in with a passkey/i }).click();
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "Taylor Giftgiver" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
 });

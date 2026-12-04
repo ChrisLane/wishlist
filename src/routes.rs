@@ -183,6 +183,7 @@ pub fn router(
         .route("/auth/passkeys/finish", post(add_passkey_finish))
         .route("/logout", post(logout))
         .route("/account", get(account_page))
+        .route("/account/display-name", post(update_display_name))
         .route("/account/passkeys", get(passkeys_page))
         .route("/account/passkeys/{id}/remove", post(remove_passkey))
         .route("/account/passkeys/{id}/rename", post(rename_passkey))
@@ -1027,6 +1028,43 @@ async fn account_page(
                 String::new()
             },
         }),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct DisplayNameForm {
+    display_name: String,
+    csrf: String,
+}
+
+async fn update_display_name(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<DisplayNameForm>,
+) -> Response {
+    let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
+        return Redirect::to("/login").into_response();
+    };
+    if !check_csrf_value(&form.csrf, &csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let display_name = form.display_name.trim();
+    if display_name.is_empty() || display_name.chars().count() > 80 {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Display name must be between 1 and 80 characters.",
+        )
+            .into_response();
+    }
+    match sqlx::query("UPDATE users SET display_name = $1 WHERE id = $2")
+        .bind(display_name)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await
+    {
+        Ok(result) if result.rows_affected() == 1 => Redirect::to("/account").into_response(),
+        Ok(_) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

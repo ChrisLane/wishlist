@@ -15,11 +15,15 @@
     <code>{{ account_name }}</code>
   </section>
   <div class="account-link-grid">
-    <section class="aside-card account-link-card"><span class="account-summary-icon" aria-hidden="true">♙</span><span><strong>Display name</strong><small>{{ display_name }}</small></span></section>
+    <form class="aside-card account-link-card display-name-form" method="post" action="/account/display-name">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label><strong>Display name</strong><input name="display_name" value="{{ display_name }}" maxlength="80" autocomplete="name" required></label>
+      <button type="submit">Save name</button>
+    </form>
     <a class="aside-card account-link-card" href="/account/passkeys"><span class="account-summary-icon" aria-hidden="true">⚿</span><span><strong>Passkeys</strong><small>Add or remove the devices you use to sign in.</small></span><span aria-hidden="true">→</span></a>
   </div>
   <section class="account-summary">
-    <div><span class="account-summary-icon" aria-hidden="true">＋</span><div><h2>Invite family</h2><p>Each invite link works once and expires after seven days.</p></div></div>
+    <div><span class="account-summary-icon" aria-hidden="true">＋</span><div><h2>Invite someone</h2><p>Each invite link works once and expires after seven days.</p></div></div>
     {% if !invite_url.is_empty() %}
     <label>New invite link <input readonly value="{{ invite_url }}" onclick="this.select()"></label>
     {% else %}
