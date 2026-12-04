@@ -3193,7 +3193,7 @@ mod tests {
             .unwrap()
             .to_bytes();
         let html = String::from_utf8(body.to_vec()).unwrap();
-        assert!(html.contains("<h1>Make a wishlist."));
+        assert!(html.contains("<h1>Gift ideas, shared with a link.</h1>"));
         assert!(html.contains("name=\"robots\""));
     }
 
