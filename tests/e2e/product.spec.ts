@@ -299,6 +299,8 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Taylor Giftgiver" })).toBeVisible();
   await expect(page.getByText(/Recovery account name/)).toBeVisible();
+  const accountLinks = page.locator(".account-link-grid");
+  await expect(accountLinks).toHaveCSS("padding-bottom", "16px");
   const nameForm = page.locator('form[action="/account/display-name"]');
   const csrf = await nameForm.locator('input[name="csrf"]').inputValue();
   const invalidNameResponse = await page.request.post("/account/display-name", {

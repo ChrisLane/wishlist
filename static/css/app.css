@@ -212,7 +212,7 @@ body:has(.dashboard-page), body:has(.passkeys-page), body:has(.account-page), bo
 .account-summary p { max-width:38rem; margin:0; color:#5b584f; }
 .account-summary code { padding:.7rem .9rem; border-radius:.55rem; background:#f6f3eb; color:#315e3b; font-size:1rem; font-weight:700; }
 .account-summary-icon { display:grid; place-items:center; flex:none; width:2.8rem; height:2.8rem; border-radius:.7rem; background:#e3efe8; color:#20563f; font-size:1.35rem; }
-.account-link-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin-top:1rem; }
+.account-link-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin-top:1rem; padding-bottom:1rem; }
 .account-link-card { display:flex; align-items:center; gap:.9rem; color:#26231f; text-decoration:none; }
 .display-name-form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem 1rem; }
 .display-name-form label { margin:0; }
