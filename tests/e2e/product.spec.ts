@@ -311,7 +311,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await nameForm.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
   await expect(page.getByRole("link", { name: "Passkeys" })).toBeVisible();
-  await expect(page.getByText("Delete account", { exact: true })).toBeVisible();
+  await expect(page.locator(".account-delete-confirm > summary")).toContainText("Delete account");
   const deleteCsrf = await page.locator('form[action="/account/delete"] input[name="csrf"]').inputValue();
   const unconfirmedDelete = await page.request.post("/account/delete", {
     form: { csrf: deleteCsrf },
@@ -326,11 +326,20 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.getByRole("button", { name: /Sign in with a passkey/i }).click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
-  await page.getByText("Delete account", { exact: true }).click();
-  await page.getByText("Confirm account deletion", { exact: true }).click();
-  const confirmation = page.getByLabel("I understand that deleting my account is permanent.");
-  await expect(confirmation).not.toBeChecked();
+  const deleteDisclosure = page.locator(".account-delete-confirm");
+  await deleteDisclosure.locator(":scope > summary").click();
+  await expect(deleteDisclosure.locator(".account-delete-panel")).toBeVisible();
+  await expect(deleteDisclosure.locator("details")).toHaveCount(0);
+  const deleteButton = page.getByRole("button", { name: "Delete account", exact: true });
+  await expect(deleteButton).toBeDisabled();
+  const confirmation = page.getByLabel("I understand my account and wishlists will be deleted for good.");
+  await expect(confirmation).toBeVisible();
+  await page.getByRole("button", { name: "Keep my account" }).click();
+  await expect(deleteDisclosure).not.toHaveAttribute("open", "");
+  await deleteDisclosure.locator(":scope > summary").click();
+  await expect(deleteButton).toBeDisabled();
   await confirmation.check();
-  await page.getByRole("button", { name: "Permanently delete account" }).click();
+  await expect(deleteButton).toBeEnabled();
+  await deleteButton.click();
   await expect(page).toHaveURL("/");
 });

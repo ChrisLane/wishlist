@@ -191,6 +191,17 @@ document.querySelectorAll("[data-close-details]").forEach(button => {
   });
 });
 
+document.querySelectorAll(".account-delete-confirm").forEach(details => {
+  const confirmation = details.querySelector("[data-account-delete-confirm]");
+  const submit = details.querySelector("[data-account-delete-submit]");
+  if (!confirmation || !submit) return;
+  const update = () => {
+    submit.disabled = !confirmation.checked;
+  };
+  confirmation.addEventListener("change", update);
+  update();
+});
+
 document.querySelectorAll(".visitor-card-action form").forEach(form => {
   const quantity = form.querySelector('input[name="quantity"]');
   const claimButton = form.querySelector('button[type="submit"]');

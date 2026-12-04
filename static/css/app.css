@@ -565,3 +565,48 @@ textarea { min-height: 6rem; }
   .display-name-form label { grid-row: auto; }
   .display-name-form button { width: 100%; }
 }
+
+.account-delete-page { margin-top: 1.5rem; padding-top: 0; border-top: 0; }
+.account-delete-page > .eyebrow { margin: 0 0 .55rem; }
+.account-delete-page .account-delete-confirm {
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #d89488;
+  border-radius: .9rem;
+  background: #fff;
+}
+.account-delete-page .account-delete-confirm > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  color: #8f3328;
+  list-style: none;
+  cursor: pointer;
+}
+.account-delete-page .account-delete-confirm > summary::-webkit-details-marker { display: none; }
+.account-delete-page .account-delete-confirm > summary > span:first-child { display: grid; gap: .25rem; }
+.account-delete-page .account-delete-confirm > summary strong { font-size: 1rem; }
+.account-delete-page .account-delete-confirm > summary small { color: var(--muted); font-size: .95rem; }
+.account-delete-trigger {
+  flex: none;
+  padding: .7rem 1rem;
+  border: 1px solid #a33e32;
+  border-radius: .55rem;
+  color: #a33e32;
+  font-weight: 600;
+}
+.account-delete-page .account-delete-confirm[open] > summary { border-bottom: 1px solid #d89488; }
+.account-delete-panel { padding: 1rem 1.25rem 1.2rem; background: #fbebe8; color: #713329; }
+.account-delete-panel h2 { margin: 0 0 .45rem; color: #8f3328; font-size: 1.1rem; }
+.account-delete-panel p { margin: 0 0 .75rem; }
+.account-delete-panel .check-field { margin: .75rem 0 1rem; color: var(--ink); }
+.account-delete-actions { display: flex; gap: .5rem; }
+.account-delete-actions button { min-width: 8rem; }
+.account-delete-actions button:disabled { cursor: not-allowed; opacity: .55; }
+@media (max-width: 32rem) {
+  .account-delete-page .account-delete-confirm > summary { align-items: flex-start; flex-direction: column; }
+  .account-delete-actions { flex-direction: column; }
+}

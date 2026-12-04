@@ -30,14 +30,25 @@
     <form method="post" action="/account/invites"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Create invite link</button></form>
     {% endif %}
   </section>
-  <details class="account-delete-confirm account-delete-page"><summary>Delete account</summary>
-    <details class="remove-confirm"><summary>Confirm account deletion</summary>
-      <p>This permanently removes your account, wishlists, passkeys, and claims. This cannot be undone.</p>
-      <form method="post" action="/account/delete">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label class="check-field"><input type="checkbox" name="confirmation" value="yes" required><span>I understand that deleting my account is permanent.</span></label>
-        <button class="button-danger">Permanently delete account</button>
-      </form>
+  <section class="account-delete-page" aria-labelledby="danger-zone-title">
+    <p class="eyebrow" id="danger-zone-title">Danger zone</p>
+    <details class="account-delete-confirm">
+      <summary>
+        <span><strong>Delete account</strong><small>Permanently remove your account and everything in it.</small></span>
+        <span class="account-delete-trigger">Delete account…</span>
+      </summary>
+      <div class="account-delete-panel">
+        <h2>Delete your account?</h2>
+        <p>This permanently deletes your account, your passkeys and all your wishlists. Links you have shared stop working. This cannot be undone.</p>
+        <form method="post" action="/account/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="check-field"><input type="checkbox" name="confirmation" value="yes" required data-account-delete-confirm><span>I understand my account and wishlists will be deleted for good.</span></label>
+          <div class="account-delete-actions">
+            <button class="button-secondary" type="button" data-close-details>Keep my account</button>
+            <button class="button-danger" type="submit" disabled data-account-delete-submit>Delete account</button>
+          </div>
+        </form>
+      </div>
     </details>
-  </details>
-</main></body></html>
+  </section>
+</main><script src="/static/js/ui.js" defer></script></body></html>
