@@ -182,6 +182,9 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(item).toContainText("Qty 2");
   await expect(item).toContainText("£42.50");
   await expect(item.locator(".owner-item-photo")).toBeVisible();
+  const photoBox = (await item.locator(".owner-item-photo").boundingBox())!;
+  const copyBox = (await item.locator(".owner-item-copy").boundingBox())!;
+  expect(copyBox.x - (photoBox.x + photoBox.width)).toBeLessThanOrEqual(24);
   const originalPhotoUrl = await item.locator(".owner-item-photo").getAttribute("src");
   const originalPhotoResponse = await page.context().request.get(new URL(originalPhotoUrl!, page.url()).href);
   expect(originalPhotoResponse.status()).toBe(200);

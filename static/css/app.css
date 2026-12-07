@@ -113,7 +113,7 @@ body:has(.editor-page) { display: block; padding: 0; background: #faf8f4; }
 .icon-button:hover { color: #26231f; background: #ebe7dc; }
 .icon-button:disabled { opacity: .35; cursor: not-allowed; }
 .owner-item-main { min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-.owner-item-copy { min-width: 0; }
+.owner-item-copy { min-width: 0; flex: 1 1 0; text-align: left; }
 .owner-item-copy h3 { margin: 0; font-size: 1rem; }
 .owner-item-copy p { margin: .2rem 0 0; color: #5b584f; font-size: .92rem; }
 .owner-item-meta { justify-content: flex-end; flex-shrink: 0; }
