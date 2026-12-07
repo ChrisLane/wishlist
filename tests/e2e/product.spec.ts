@@ -120,7 +120,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(page.getByRole("heading", { name: "Birthday ideas" })).toBeVisible();
   await expect(page.locator(".editor-heading .intro")).toHaveText("A few thoughtful ideas for my birthday.");
 
-  await page.getByText("＋ Add an item").click();
+  await page.locator(".add-item-panel > summary").click();
   const addForm = page.locator(".add-item-panel form");
   await addForm.getByLabel("Item name").fill("Ceramic pour-over coffee set");
   await addForm.getByLabel("Description").fill("A handmade set in forest green.");

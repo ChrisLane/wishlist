@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>{{ title }} · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body class="public-body">
-<header class="public-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a></header>
+<header class="public-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M7.5 8a2.5 2.5 0 010-5C11 3 12 8 12 8M16.5 8a2.5 2.5 0 000-5C13 3 12 8 12 8"/></svg></span> Wishlist</a></header>
 <main class="public-page">
   <p class="public-owner">A wishlist from {{ owner_name }}</p>
   <h1>{{ title }}</h1>
@@ -11,7 +11,7 @@
     {% if !dislikes.is_empty() %}<dt class="preference-dislike"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M5.6 5.6l12.8 12.8"></path></svg>Dislikes</dt><dd>{{ dislikes }}</dd>{% endif %}
   </dl></section>{% endif %}
   {% if owner_view %}<div class="owner-preview-banner"><span>Previewing as a visitor. Claiming is turned off.</span><a href="/account/wishlists">Back to editing</a></div>
-  {% else %}<div class="privacy-banner"><svg class="privacy-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12v11H6z"/><path d="M12 14v3"/></svg> Claims are private. {{ owner_name }} will not see who claimed what.</div>{% endif %}
+  {% else %}<div class="privacy-banner"><svg class="privacy-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg> Claims are private. {{ owner_name }} will not see who claimed what.</div>{% endif %}
   {% if !error.is_empty() %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
   {% if claim_saved %}<p class="notice" role="status">Your claim is saved. For recurring items, the claim reserves availability for its selected interval, not forever.</p>{% endif %}
   {% if !my_claims.is_empty() %}<section class="saved-claims" aria-labelledby="saved-claims-title"><div><p class="eyebrow">Saved in this browser</p><h2 id="saved-claims-title">Manage your claims</h2><p>Only claims made in this browser are shown here.</p></div>{% for claim in my_claims %}<article class="saved-claim"><div><strong>{{ claim.item_name }}</strong><p>Quantity: {{ claim.quantity }}</p></div><form method="post" action="/w/{{ public_id }}/claims/{{ claim.id }}/release" data-confirm-release><button class="button button-secondary" type="submit">Release claim</button></form></article>{% endfor %}<small>This functional cookie remembers claims on this browser. On a shared device, anyone using this browser can manage them.</small></section>{% endif %}

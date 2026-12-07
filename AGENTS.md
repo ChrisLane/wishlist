@@ -111,6 +111,8 @@ CI uses PostgreSQL as a service, then runs formatting, Clippy, Rust tests, the D
 ## Design fidelity and visual verification
 
 - When a supplied design reference exists, treat its HTML/CSS and screenshots as the specification, not inspiration. Inspect the reference and the existing templates/styles before editing; preserve its layout, spacing, typography, colors, and responsive behavior rather than redesigning it.
+- `docs/reference/ui-design.html` stores its design pages in a compressed `__bundler/manifest`; the browser unpacks them at runtime. Inspect the unpacked page/template data (or the rendered page) to find reference SVGs; the top-level HTML alone does not contain them. When implementing a design from this document, copy SVG markup directly from its unpacked design data. Do not redraw, approximate, or substitute its SVGs with newly created or externally sourced assets.
+- For design implementation work, also follow `.agents/skills/design-fidelity/SKILL.md`.
 - Keep design references separate from generated product/demo screenshots. Store references under `designs/<screen>/` with the source files and screenshots, and record viewport dimensions for each screenshot. Do not overwrite or alter reference images.
 - Reuse the existing CSS tokens and components when that does not reduce fidelity. If a reference is ambiguous or conflicts with the app's existing patterns, ask before inventing a visual decision.
 - For user-visible UI changes, inspect the rendered page in Chromium at the reference viewport. Compare the implementation against the reference and fix the largest layout, spacing, typography, color, and overflow differences before considering the work done. Do not claim visual verification unless the rendered page was actually inspected.

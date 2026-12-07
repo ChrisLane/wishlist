@@ -3,15 +3,15 @@
 <meta name="robots" content="noindex, nofollow"><title>Your account · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
-  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a>
+  <a class="brand" href="/account/wishlists"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M7.5 8a2.5 2.5 0 010-5C11 3 12 8 12 8M16.5 8a2.5 2.5 0 000-5C13 3 12 8 12 8"/></svg></span> Wishlist</a>
   <nav aria-label="Main navigation"><a href="/account/wishlists">My wishlists</a><a class="nav-current" aria-current="page" href="/account">Account</a></nav>
-  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><div class="mobile-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div></nav></details>
+  <details class="mobile-nav"><summary><span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><div class="mobile-account"><span>{{ display_name }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div></nav></details>
   <div class="header-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
 </header>
 <main class="page account-page">
   <div class="dashboard-heading"><div><p class="eyebrow">Account</p><h1>{{ display_name }}</h1><p class="intro">Manage your account and sign-in details.</p></div></div>
   <section class="account-summary">
-    <div><span class="account-summary-icon" aria-hidden="true">⌑</span><div><h2>Recovery account name</h2><p>Keep this name together with your recovery codes. You’ll need both if you lose access to your passkeys.</p></div></div>
+    <div><span class="account-summary-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg></span><div><h2>Recovery account name</h2><p>Keep this name together with your recovery codes. You’ll need both if you lose access to your passkeys.</p></div></div>
     <code>{{ account_name }}</code>
   </section>
   <div class="account-link-grid">
@@ -20,10 +20,10 @@
       <label><span class="display-name-heading">Display name</span><input name="display_name" value="{{ display_name }}" maxlength="80" autocomplete="name" required></label>
       <button type="submit">Save name</button>
     </form>
-    <a class="aside-card account-link-card" href="/account/passkeys"><span class="account-summary-icon" aria-hidden="true">⚿</span><span><strong>Passkeys</strong><small>Add or remove the devices you use to sign in.</small></span><span aria-hidden="true">→</span></a>
+    <a class="aside-card account-link-card" href="/account/passkeys"><span class="account-summary-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="4"></circle><path d="M12 12h9M18 12v3M15 12v2"></path></svg></span><span><strong>Passkeys</strong><small>Add or remove the devices you use to sign in.</small></span><span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span></a>
   </div>
   <section class="account-summary">
-    <div><span class="account-summary-icon" aria-hidden="true">＋</span><div><h2>Invite someone</h2><p>Each invite link works once and expires after seven days.</p></div></div>
+    <div><span class="account-summary-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg></span><div><h2>Invite someone</h2><p>Each invite link works once and expires after seven days.</p></div></div>
     {% if !invite_url.is_empty() %}
     <label>New invite link <input readonly value="{{ invite_url }}" onclick="this.select()"></label>
     {% else %}
@@ -32,7 +32,7 @@
   </section>
   <section class="account-summary recovery-regenerate" data-recovery-csrf="{{ csrf }}">
     <div class="recovery-regenerate-main">
-      <div><span class="account-summary-icon" aria-hidden="true">⌑</span><div><h2>Recovery codes</h2><p>Lost or used your codes? Verify with a passkey to replace them. Old codes will stop working.</p></div></div>
+      <div><span class="account-summary-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg></span><div><h2>Recovery codes</h2><p>Lost or used your codes? Verify with a passkey to replace them. Old codes will stop working.</p></div></div>
       <button type="button" data-regenerate-recovery>Regenerate recovery codes</button>
     </div>
     <div class="recovery-actions">

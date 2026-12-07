@@ -2,18 +2,18 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex, nofollow"><title>Passkeys · Wishlist</title><link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
-  <a class="brand" href="/account"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10h18v11H3zM2 6h20v4H2zm10 0v15m0-15c-2.5 0-4-1-4-2.5A2.5 2.5 0 0 1 10.5 1c1.6 0 1.5 2.6 1.5 5zm0 0c2.5 0 4-1 4-2.5A2.5 2.5 0 0 0 13.5 1C11.9 1 12 3.6 12 6z"/></svg></span> Wishlist</a>
+  <a class="brand" href="/account"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M7.5 8a2.5 2.5 0 010-5C11 3 12 8 12 8M16.5 8a2.5 2.5 0 000-5C13 3 12 8 12 8"/></svg></span> Wishlist</a>
   <nav aria-label="Main navigation"><a href="/account/wishlists">My wishlists</a><a class="nav-current" aria-current="page" href="/account">Account</a></nav>
-  <details class="mobile-nav"><summary><span aria-hidden="true">☰</span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
+  <details class="mobile-nav"><summary><span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></span> Menu</summary><nav aria-label="Mobile navigation"><a href="/account/wishlists">My wishlists</a><a aria-current="page" href="/account">Account</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></nav></details>
   <div class="header-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Sign out</button></form></div>
 </header>
 <main class="page passkeys-page">
   <a class="back-link" href="/account">‹ Account</a>
   <div class="passkeys-heading"><div><h1>Passkeys</h1><p class="intro">Passkeys are how you sign in. Add one for each device you use.</p></div>
-    <button id="add-passkey" class="button" data-csrf="{{ csrf }}">＋ Add a passkey</button></div>
+    <button id="add-passkey" class="button" data-csrf="{{ csrf }}"><svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg> Add a passkey</button></div>
   {% for key in passkeys %}
   <article class="passkey-card">
-    <span class="passkey-icon" aria-hidden="true">⚿</span>
+    <span class="passkey-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="4"></circle><path d="M12 12h9M18 12v3M15 12v2"></path></svg></span>
     <div class="passkey-info"><h2>{{ key.name }} {% if only_one %}<span class="badge badge-amber">Only passkey</span>{% endif %}</h2>
       <p>Added {{ key.created }} · Last used {{ key.last_used }}</p></div>
     <div class="passkey-actions">
