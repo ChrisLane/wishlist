@@ -136,6 +136,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await addForm.getByLabel("Price").fill("42.50");
   await addForm.getByLabel("Product link").fill("https://example.com/coffee-set");
   const photoInput = addForm.locator('input[name="photo"]');
+  await expect(addForm.locator("[data-photo-preview]")).toBeHidden();
   await photoInput.setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
@@ -242,7 +243,11 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await claimPage.getByRole("button", { name: "Claim this gift" }).click();
   await expect(claimPage.getByRole("heading", { name: "Manage your claims" })).toBeVisible();
   await expect(claimPage.getByText("1 of 2 left")).toBeVisible();
-  claimPage.on("dialog", dialog => dialog.accept());
+  await claimPage.getByText("Release claim…").click();
+  await expect(claimPage.getByText("This cannot be undone.")).toBeVisible();
+  await claimPage.getByRole("button", { name: "Keep my claim" }).click();
+  await expect(claimPage.getByRole("heading", { name: "Manage your claims" })).toBeVisible();
+  await claimPage.getByText("Release claim…").click();
   await claimPage.getByRole("button", { name: "Release claim" }).click();
   await expect(claimPage).toHaveURL(/released=1/);
   await expect(claimPage.getByText("Your claim was released.")).toBeVisible();
@@ -253,16 +258,19 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(claimPage.getByRole("heading", { name: "Manage your claims" })).toBeVisible();
   await page.goto(ownerUrl);
   const ownerItem = page.locator(".owner-item").first();
+  // The owner editor must not reveal claim state through badges, text or
+  // the item's quantity controls.
+  const ownerBadges = (await page.locator(".owner-item .badge").allInnerTexts()).join(" | ");
+  expect(ownerBadges).not.toMatch(/claimed|available|left/i);
   await ownerItem.locator(".edit-item > summary").click();
   await ownerItem.getByText("Reopen availability…").click();
   const reopenForm = ownerItem.locator("[data-reopen-form]");
   await expect(reopenForm.getByRole("button", { name: "Reopen availability" })).toBeDisabled();
   await reopenForm.getByLabel("I understand this cancels every active claim for this item.").check();
   await expect(reopenForm.getByRole("button", { name: "Reopen availability" })).toBeEnabled();
-  page.on("dialog", dialog => dialog.accept());
   await reopenForm.getByRole("button", { name: "Reopen availability" }).click();
   await expect(page.getByRole("status")).toContainText("Availability reopened");
-  await expect(ownerItem).toContainText("Available");
+  expect((await page.locator(".owner-item .badge").allInnerTexts()).join(" | ")).not.toMatch(/claimed|available|left/i);
   await claimPage.goto(shareUrl);
   await expect(claimPage.getByRole("heading", { name: "Manage your claims" })).toHaveCount(0);
   await claimContext.close();
@@ -273,6 +281,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.getByRole("link", { name: "Manage", exact: true }).click();
   await page.locator("#list-settings summary").click();
   await page.locator('textarea[name="likes"]').fill("Practical gifts");
+  await expect(page.locator('[data-counter-for="likes"]')).toHaveText("15 / 200");
   await page.locator('textarea[name="dislikes"]').fill("Salted caramel, decoration");
   await page.locator('select[name="visibility"]').selectOption("password");
   await expect(page.locator('[data-password-field]')).toBeVisible();
@@ -298,6 +307,10 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
     },
   });
   expect(tooLongPreference.status()).toBe(400);
+  // Without JavaScript the server explains the problem and keeps the text.
+  const tooLongHtml = await tooLongPreference.text();
+  expect(tooLongHtml).toContain("Likes is 1 character too long. Shorten it to 200 or fewer. Your text is kept.");
+  expect(tooLongHtml).toContain("x".repeat(201));
   const visitor = await browser.newContext();
   const visitorPage = await visitor.newPage();
   await visitorPage.goto(shareUrl);
@@ -313,11 +326,9 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   expect(preferencesBounds).not.toBeNull();
   expect(preferencesBounds!.width).toBeGreaterThan(300);
   expect(preferencesBounds!.x).toBeGreaterThanOrEqual(0);
-  await visitorPage.screenshot({ path: "/tmp/opencode/gift-preferences-desktop.png", fullPage: true });
   await visitorPage.setViewportSize({ width: 390, height: 844 });
   await expect(visitorPage.locator(".gift-preferences")).toBeVisible();
   expect(await visitorPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await visitorPage.screenshot({ path: "/tmp/opencode/gift-preferences-mobile.png", fullPage: true });
   const photoUrl = await visitorPage.locator(".visitor-item-photo").getAttribute("src");
   expect(photoUrl).toBeTruthy();
   const anonymousPage = await browser.newPage();
@@ -339,6 +350,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   // Check owner privacy, account navigation and authenticated logout.
   await page.goto("/account/wishlists");
   await expect(page.getByRole("heading", { name: "Birthday ideas" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Taylor Giftgiver$/);
   await expect(page.getByText(/claims? made/i)).toHaveCount(0);
   await page.getByRole("link", { name: "Account", exact: true }).click();
   await expect(page).toHaveURL(/\/account$/);
@@ -357,11 +369,21 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(page.getByRole("heading", { name: "Taylor G." })).toBeVisible();
   await expect(page.getByRole("link", { name: "Passkeys" })).toBeVisible();
   await expect(page.locator(".account-delete-confirm > summary")).toContainText("Delete account");
-  const deleteCsrf = await page.locator('form[action="/account/delete"] input[name="csrf"]').inputValue();
-  const unconfirmedDelete = await page.request.post("/account/delete", {
-    form: { csrf: deleteCsrf },
+  const deleteCsrf = await page.locator('form[data-delete-account] input[name="csrf"]').inputValue();
+  // A session and CSRF token alone must never delete an account: the old
+  // form endpoint is gone and the finish endpoint needs a passkey assertion.
+  expect((await page.request.post("/account/delete", { form: { csrf: deleteCsrf, confirmation: "yes" } })).status()).toBe(404);
+  expect((await page.request.post("/auth/delete-account/start")).status()).toBe(403);
+  const unconfirmedDelete = await page.request.post("/auth/delete-account/finish", {
+    data: {},
+    headers: { "x-csrf-token": deleteCsrf },
   });
-  expect(unconfirmedDelete.status()).toBe(422);
+  expect(unconfirmedDelete.status()).toBe(400);
+  const unverifiedDelete = await page.request.post("/auth/delete-account/finish", {
+    data: {},
+    headers: { "x-csrf-token": deleteCsrf, "x-confirm-delete": "yes" },
+  });
+  expect(unverifiedDelete.status()).toBe(401);
   await page.getByRole("link", { name: "Passkeys" }).click();
   await expect(page).toHaveURL(/\/account\/passkeys$/);
   await expect(page.getByRole("link", { name: "‹ Account" })).toBeVisible();

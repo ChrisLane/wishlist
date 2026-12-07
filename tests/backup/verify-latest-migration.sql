@@ -34,5 +34,26 @@ BEGIN
     IF to_regclass('public.claim_vaults') IS NULL THEN
         RAISE EXCEPTION 'latest migration did not recreate the claim vault table';
     END IF;
+    -- 0009: gift preferences
+    IF (SELECT count(*) FROM information_schema.columns
+        WHERE table_name = 'wishlists' AND column_name IN ('likes', 'dislikes')
+          AND is_nullable = 'NO') <> 2 THEN
+        RAISE EXCEPTION 'migration 0009 gift preference columns are missing or nullable';
+    END IF;
+    IF (SELECT count(*) FROM pg_constraint
+        WHERE conname IN ('wishlists_likes_length', 'wishlists_dislikes_length')) <> 2 THEN
+        RAISE EXCEPTION 'migration 0009 length constraints are missing';
+    END IF;
+    -- 0010: housekeeping
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'registration_invites' AND column_name = 'used_by') THEN
+        RAISE EXCEPTION 'migration 0010 used_by column is missing';
+    END IF;
+    IF (SELECT count(*) FROM pg_indexes WHERE indexname IN (
+            'registration_invites_created_by_idx', 'registration_invites_used_by_idx',
+            'webauthn_challenges_user_idx', 'wishlist_access_sessions_wishlist_idx',
+            'revoked_claim_links_revoked_at_idx')) <> 5 THEN
+        RAISE EXCEPTION 'migration 0010 indexes are missing';
+    END IF;
 END
 $$;

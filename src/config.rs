@@ -13,9 +13,24 @@ pub struct Settings {
     pub database_max_connections: u32,
     #[serde(default = "default_image_storage_path")]
     pub image_storage_path: String,
+    #[serde(default)]
+    pub trust_proxy: bool,
 }
 
 impl Settings {
+    /// Passkey cookies are `Secure`, so a plain-HTTP origin only works on
+    /// localhost; anywhere else sign-in would silently never persist.
+    pub fn validate_origin(origin: &url::Url) -> Result<(), String> {
+        let local = matches!(origin.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        match origin.scheme() {
+            "https" => Ok(()),
+            "http" if local => Ok(()),
+            _ => Err(format!(
+                "RP_ORIGIN must use https unless it is localhost (got {origin})"
+            )),
+        }
+    }
+
     pub fn load() -> Result<Self, config::ConfigError> {
         config::Config::builder()
             .add_source(config::Environment::default().separator("__"))

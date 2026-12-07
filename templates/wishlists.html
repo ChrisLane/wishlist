@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>My wishlists · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
@@ -10,7 +10,7 @@
 </header>
 <main class="page dashboard-page">
   <div class="dashboard-heading">
-    <div><h1>{% if lists.is_empty() %}Welcome{% else %}Good afternoon{% endif %}, {{ display_name }}</h1>
+    <div><h1>{% if lists.is_empty() %}Welcome{% else %}<span data-greeting>Welcome back</span>{% endif %}, {{ display_name }}</h1>
       {% if lists.is_empty() %}<p class="intro">Your account is ready. Let’s make your first list.</p>
       {% else %}<p class="intro">You have {{ lists.len() }} wishlist{% if lists.len() != 1 %}s{% endif %} with {{ total_items }} gift ideas in total.</p>{% endif %}
     </div>

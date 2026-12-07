@@ -33,6 +33,8 @@ test("invite-only sign-in page visual baseline @visual", async ({ page }) => {
 
 test("owner and visitor screen visual baselines @visual", async ({ page, browser }) => {
   test.skip(process.env.VISUAL_FIXTURE_TESTS !== "1", "Run with npm run test:visual:local.");
+  // The dashboard greets by local time of day; pin it so the baseline is stable.
+  await page.clock.setFixedTime(new Date("2026-01-15T14:00:00"));
   await page.emulateMedia({ reducedMotion: "reduce" });
   const authenticator = await page.context().newCDPSession(page);
   await authenticator.send("WebAuthn.enable");
@@ -154,6 +156,7 @@ test("owner and visitor screen visual baselines @visual", async ({ page, browser
   await expect(page).toHaveScreenshot("wishlist-dashboard-desktop.png", {
     fullPage: true,
     animations: "disabled",
+    mask: [page.locator(".card-meta span:not(.badge)")],
   });
   await page.getByRole("link", { name: "Manage" }).click();
   await expect(page).toHaveURL(/\/account\/wishlists\/[^/]+$/);
@@ -175,6 +178,59 @@ test("owner and visitor screen visual baselines @visual", async ({ page, browser
   });
   await visitor.setViewportSize({ width: 390, height: 844 });
   await expect(visitor).toHaveScreenshot("shared-wishlist-mobile.png", {
+    fullPage: true,
+    animations: "disabled",
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator("#list-settings summary").click();
+  await page.locator('textarea[name="likes"]').fill("Practical gifts, good coffee, plants");
+  await page.locator('textarea[name="dislikes"]').fill("Salted caramel, novelty mugs");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.locator(".owner-preferences")).toContainText("Practical gifts, good coffee, plants");
+  await page.getByRole("link", { name: "Edit preferences" }).click();
+  await expect(page.locator("#list-settings")).toHaveJSProperty("open", true);
+  await expect(page.locator('textarea[name="likes"]')).toBeFocused();
+  await expect(page.locator('[data-counter-for="likes"]')).toHaveText("36 / 200");
+  await expect(page.locator("[data-preview-section]")).toContainText("novelty mugs");
+  await page.locator('textarea[name="dislikes"]').fill("Salted caramel");
+  await expect(page.locator("[data-preview-section]")).toContainText("Salted caramel");
+  await expect(page.locator("[data-preview-section]")).not.toContainText("novelty mugs");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("#list-settings")).toHaveJSProperty("open", false);
+  await page.getByRole("link", { name: "Edit preferences" }).click();
+  await expect(page.locator('textarea[name="dislikes"]')).toHaveValue("Salted caramel, novelty mugs");
+  await expect(page).toHaveScreenshot("owner-gift-preferences-desktop.png", {
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page).toHaveScreenshot("owner-gift-preferences-mobile.png", {
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const tooLong = "Practical gifts, books, plants, kitchen tools, candles, good coffee, board games, tea, anything for the balcony, vouchers for local shops, cosy blankets, things we can actually use".padEnd(214, " and more");
+  await page.locator('textarea[name="likes"]').fill(tooLong);
+  await expect(page.locator('[data-counter-for="likes"]')).toHaveText(`${[...tooLong].length} / 200`);
+  await expect(page.locator('[data-error-for="likes"]')).toContainText("Likes is 14 characters too long. Shorten it to 200 or fewer. Your text is kept.");
+  await page.locator('textarea[name="likes"]').evaluate(node => { node.scrollTop = 0; });
+  await expect(page.locator(".gift-preference-fields")).toHaveScreenshot("gift-preferences-too-long.png", {
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.locator('textarea[name="likes"]')).toBeFocused();
+  await expect(page.locator('textarea[name="likes"]')).toHaveValue(tooLong);
+  await page.locator('textarea[name="likes"]').fill("Practical gifts, good coffee, plants");
+  await visitor.setViewportSize({ width: 1280, height: 900 });
+  await visitor.reload();
+  await expect(visitor.locator(".gift-preferences")).toContainText("good coffee");
+  await expect(visitor).toHaveScreenshot("shared-wishlist-gift-preferences-desktop.png", {
+    fullPage: true,
+    animations: "disabled",
+  });
+  await visitor.setViewportSize({ width: 390, height: 844 });
+  await expect(visitor).toHaveScreenshot("shared-wishlist-gift-preferences-mobile.png", {
     fullPage: true,
     animations: "disabled",
   });

@@ -23,7 +23,7 @@ use sqlx::PgPool;
 use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -45,6 +45,7 @@ struct AppState {
     webauthn: webauthn_rs::Webauthn,
     image_storage_path: PathBuf,
     rate_limiter: Arc<RateLimiter>,
+    trust_proxy: bool,
 }
 
 #[derive(Default)]
@@ -52,53 +53,96 @@ struct RateLimiter {
     attempts: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
-struct ClientAddress(Option<SocketAddr>);
+const MAX_TRACKED_RATE_KEYS: usize = 50_000;
+const RATE_KEY_RETENTION: Duration = Duration::from_secs(3600);
 
-impl<S: Send + Sync> FromRequestParts<S> for ClientAddress {
+struct ClientAddress(Option<IpAddr>);
+
+impl FromRequestParts<AppState> for ClientAddress {
     type Rejection = Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self(
-            parts
-                .extensions
-                .get::<axum::extract::ConnectInfo<SocketAddr>>()
-                .map(|info| info.0),
-        ))
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip());
+        if state.trust_proxy
+            && let Some(forwarded) = forwarded_client_ip(&parts.headers)
+        {
+            return Ok(Self(Some(forwarded)));
+        }
+        Ok(Self(peer))
+    }
+}
+
+/// The right-most X-Forwarded-For entry is the one appended by our own proxy;
+/// anything to its left is client-controlled and must not be trusted.
+fn forwarded_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.rsplit(','))
+        .find_map(|entry| entry.trim().parse().ok())
+}
+
+fn prune(recent: &mut VecDeque<Instant>, now: Instant, window: Duration) {
+    while recent
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= window)
+    {
+        recent.pop_front();
     }
 }
 
 impl RateLimiter {
-    fn allow(&self, key: String, limit: usize, window: Duration) -> bool {
-        let Ok(mut attempts) = self.attempts.lock() else {
-            return false;
-        };
+    /// Records one attempt against every bucket, but only when all of them
+    /// still have capacity, so a rejected request never consumes budget.
+    fn allow(&self, buckets: &[(String, usize)], window: Duration) -> bool {
+        let mut attempts = self
+            .attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let now = Instant::now();
-        if attempts.len() > 10_000 {
-            attempts.retain(|_, recent| {
-                while recent
-                    .front()
-                    .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(3600))
-                {
-                    recent.pop_front();
+        for (key, limit) in buckets {
+            if let Some(recent) = attempts.get_mut(key) {
+                prune(recent, now, window);
+                if recent.len() >= *limit {
+                    return false;
                 }
-                !recent.is_empty()
-            });
+            }
         }
-        if attempts.len() > 50_000 {
-            return false;
+        if attempts.len() + buckets.len() > MAX_TRACKED_RATE_KEYS {
+            Self::make_room(&mut attempts, now, buckets.len());
         }
-        let recent = attempts.entry(key).or_default();
-        while recent
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= window)
-        {
-            recent.pop_front();
+        for (key, _) in buckets {
+            attempts.entry(key.clone()).or_default().push_back(now);
         }
-        if recent.len() >= limit {
-            return false;
-        }
-        recent.push_back(now);
         true
+    }
+
+    /// Drops stale entries first, then the least recently used ones, so a
+    /// flood of distinct keys can never lock out every other caller.
+    fn make_room(attempts: &mut HashMap<String, VecDeque<Instant>>, now: Instant, incoming: usize) {
+        attempts.retain(|_, recent| {
+            prune(recent, now, RATE_KEY_RETENTION);
+            !recent.is_empty()
+        });
+        let overflow = (attempts.len() + incoming).saturating_sub(MAX_TRACKED_RATE_KEYS);
+        if overflow == 0 {
+            return;
+        }
+        let mut by_age: Vec<(Instant, String)> = attempts
+            .iter()
+            .filter_map(|(key, recent)| recent.back().map(|at| (*at, key.clone())))
+            .collect();
+        by_age.sort();
+        for (_, key) in by_age.into_iter().take(overflow) {
+            attempts.remove(&key);
+        }
     }
 }
 
@@ -123,20 +167,6 @@ struct SavedClaim {
     id: Uuid,
     item_name: String,
     quantity: i32,
-}
-
-#[derive(askama::Template)]
-#[template(path = "claim_manage.html")]
-struct ClaimManageTemplate {
-    item_name: String,
-    quantity: i32,
-    token: String,
-}
-
-#[derive(Template)]
-#[template(path = "claim_inactive.html")]
-struct InactiveClaimTemplate {
-    public_id: String,
 }
 
 #[derive(Template)]
@@ -171,6 +201,7 @@ pub fn router(
     pool: PgPool,
     webauthn: webauthn_rs::Webauthn,
     image_storage_path: PathBuf,
+    trust_proxy: bool,
 ) -> Router {
     Router::new()
         .route("/", get(home))
@@ -189,11 +220,12 @@ pub fn router(
         .route("/account/passkeys", get(passkeys_page))
         .route("/account/passkeys/{id}/remove", post(remove_passkey))
         .route("/account/passkeys/{id}/rename", post(rename_passkey))
-        .route("/auth/recovery-codes/start", post(recovery_codes_start))
+        .route("/auth/recovery-codes/start", post(reauthentication_start))
         .route("/auth/recovery-codes/finish", post(recovery_codes_finish))
+        .route("/auth/delete-account/start", post(reauthentication_start))
+        .route("/auth/delete-account/finish", post(delete_account_finish))
         .route("/account/recovery", get(recovery_page))
         .route("/account/recovery", post(recover_account))
-        .route("/account/delete", post(delete_account))
         .route("/account/wishlists", get(account_wishlists))
         .route("/account/wishlists/{id}", get(wishlist_detail))
         .route("/wishlists", post(create_wishlist))
@@ -223,8 +255,6 @@ pub fn router(
             post(release_vault_claim),
         )
         .route("/w/{public_id}/password", post(verify_wishlist_password))
-        .route("/claims/manage/{token}", get(manage_claim))
-        .route("/claims/manage/{token}/release", post(release_claim))
         .route("/robots.txt", get(robots))
         .nest_service("/static", ServeDir::new("static"))
         .with_state(AppState {
@@ -232,25 +262,39 @@ pub fn router(
             webauthn,
             image_storage_path,
             rate_limiter: Arc::new(RateLimiter::default()),
+            trust_proxy,
         })
 }
 
 fn source_key(connect: ClientAddress) -> String {
     connect
         .0
-        .map(|addr| addr.ip().to_string())
+        .map(|ip| ip.to_string())
         .unwrap_or_else(|| "unknown-client".to_owned())
 }
 
+/// Throttles one action per client. `key` narrows the per-source budget to a
+/// single subject (an account, wishlist or item) without letting other clients
+/// spend it, and is hashed so attacker-chosen strings stay a fixed size.
 fn within_rate_limit(
     limiter: &RateLimiter,
+    purpose: &str,
     key: &str,
     source: &str,
     limit: usize,
     window: Duration,
 ) -> bool {
-    limiter.allow(format!("key:{key}"), limit, window)
-        && limiter.allow(format!("source:{source}"), limit.saturating_mul(5), window)
+    let digest = URL_SAFE_NO_PAD.encode(&Sha256::digest(key.as_bytes())[..16]);
+    limiter.allow(
+        &[
+            (format!("{purpose}:key:{digest}:{source}"), limit),
+            (
+                format!("{purpose}:source:{source}"),
+                limit.saturating_mul(5),
+            ),
+        ],
+        window,
+    )
 }
 
 #[derive(Deserialize)]
@@ -335,6 +379,8 @@ struct WishlistDetailPage {
     display_name: String,
     csrf: String,
     availability_reopened: bool,
+    settings_error: String,
+    settings_open: bool,
 }
 
 struct WishlistDetail {
@@ -373,7 +419,6 @@ struct ItemSummary {
     quantity: i32,
     unlimited: bool,
     renewal_months: Option<i32>,
-    available: bool,
     sort_order: i32,
     price_input: String,
     price_display: Option<String>,
@@ -449,6 +494,74 @@ async fn login_page() -> Response {
     render(LoginPage)
 }
 
+/// Creates the user for a new registration. The first account on an empty
+/// instance needs no invite; every later one consumes exactly one. An advisory
+/// lock serialises the empty-instance check so two first visitors cannot both
+/// become the bootstrap account.
+async fn create_registering_user(
+    pool: &PgPool,
+    user_id: Uuid,
+    user_handle: &[u8],
+    account_name: &str,
+    display_name: &str,
+    invite_hash: Option<Vec<u8>>,
+) -> Result<bool, sqlx::Error> {
+    const REGISTRATION_LOCK: i64 = 0x7769_7368_6c69_7374;
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(REGISTRATION_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let bootstrap: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO users (id, webauthn_user_handle, account_name, display_name) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(user_id)
+    .bind(user_handle)
+    .bind(account_name)
+    .bind(display_name)
+    .execute(&mut *tx)
+    .await?;
+    if !bootstrap {
+        let consumed = match invite_hash {
+            Some(hash) => {
+                sqlx::query(
+                    "UPDATE registration_invites SET used_at = now(), used_by = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+                )
+                .bind(hash)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+            }
+            None => 0,
+        };
+        if consumed != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Undoes `create_registering_user` when the ceremony cannot even start, so
+/// the invite is not burnt for a registration that never happened.
+async fn discard_registering_user(pool: &PgPool, user_id: Uuid) {
+    let _ = sqlx::query(
+        "UPDATE registration_invites SET used_at = NULL, used_by = NULL WHERE used_by = $1",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await;
+    let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await;
+}
+
 async fn register_start(
     State(state): State<AppState>,
     connect: ClientAddress,
@@ -457,6 +570,7 @@ async fn register_start(
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
+        "registration",
         "registration",
         &source,
         3,
@@ -471,40 +585,41 @@ async fn register_start(
     if input.display_name.trim().is_empty() || input.display_name.chars().count() > 80 {
         return (StatusCode::BAD_REQUEST, "Invalid display name.").into_response();
     }
-    let bootstrap: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM users)")
-        .fetch_one(&state.pool)
-        .await
-        .unwrap_or(false);
-    if !bootstrap {
-        let Ok(secret) = URL_SAFE_NO_PAD.decode(input.invite_token.as_bytes()) else {
-            return (StatusCode::FORBIDDEN, "A valid invite link is required.").into_response();
-        };
-        if secret.len() != 32 {
-            return (StatusCode::FORBIDDEN, "A valid invite link is required.").into_response();
-        }
-        let consumed = sqlx::query("UPDATE registration_invites SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now()")
-            .bind(Sha256::digest(secret).to_vec()).execute(&state.pool).await;
-        if !matches!(consumed, Ok(result) if result.rows_affected() == 1) {
-            return (
-                StatusCode::FORBIDDEN,
-                "This invite link is invalid, expired, or already used.",
-            )
-                .into_response();
-        }
-    }
     let user_id = Uuid::new_v4();
     // Keep the generated legacy/recovery identifier within the schema's
     // 32-character account_name limit.
     let account_name = format!("account-{}", &user_id.simple().to_string()[..24]);
     let mut user_handle = [0u8; 32];
     OsRng.fill_bytes(&mut user_handle);
-    let inserted = sqlx::query(
-        "INSERT INTO users (id, webauthn_user_handle, account_name, display_name) VALUES ($1, $2, $3, $4)",
-    ).bind(user_id).bind(user_handle.as_slice()).bind(&account_name).bind(input.display_name.trim())
-        .execute(&state.pool).await;
-    if let Err(error) = inserted {
-        tracing::error!(?error, "could not insert generated account identifier");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    let invite = match input.invite_token.is_empty() {
+        true => None,
+        false => match URL_SAFE_NO_PAD.decode(input.invite_token.as_bytes()) {
+            Ok(secret) if secret.len() == 32 => Some(Sha256::digest(secret).to_vec()),
+            _ => None,
+        },
+    };
+    let created = create_registering_user(
+        &state.pool,
+        user_id,
+        &user_handle,
+        &account_name,
+        input.display_name.trim(),
+        invite,
+    )
+    .await;
+    match created {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::FORBIDDEN,
+                "This invite link is invalid, expired, or already used.",
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(?error, "could not create the registering user");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     }
     let (options, registration) = match state.webauthn.start_passkey_registration(
         user_id,
@@ -515,16 +630,16 @@ async fn register_start(
         Ok(result) => result,
         Err(error) => {
             tracing::error!(?error, "could not start WebAuthn registration");
-            let _ = sqlx::query("DELETE FROM users WHERE id = $1")
-                .bind(user_id)
-                .execute(&state.pool)
-                .await;
+            discard_registering_user(&state.pool, user_id).await;
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
     let options = match resident_registration_options(options) {
         Ok(options) => options,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(_) => {
+            discard_registering_user(&state.pool, user_id).await;
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     };
     let challenge_id = match save_ceremony(
         &state.pool,
@@ -537,10 +652,7 @@ async fn register_start(
     {
         Ok(id) => id,
         Err(_) => {
-            let _ = sqlx::query("DELETE FROM users WHERE id = $1")
-                .bind(user_id)
-                .execute(&state.pool)
-                .await;
+            discard_registering_user(&state.pool, user_id).await;
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
@@ -672,7 +784,8 @@ async fn login_start(State(state): State<AppState>, connect: ClientAddress) -> R
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
-        &format!("discoverable-login:{source}"),
+        "login-start",
+        "discoverable",
         &source,
         10,
         Duration::from_secs(900),
@@ -731,6 +844,7 @@ async fn login_finish(
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
+        "login-finish",
         &challenge_id.to_string(),
         &source,
         10,
@@ -790,15 +904,26 @@ async fn login_finish(
         }
     };
     passkey.update_credential(&result);
-    let _ = sqlx::query("UPDATE passkeys SET public_key = $1, last_used_at = now() WHERE id = $2")
-        .bind(serde_json::to_vec(&passkey).unwrap_or_default())
+    let Ok(updated_key) = serde_json::to_vec(&passkey) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if sqlx::query("UPDATE passkeys SET public_key = $1, last_used_at = now() WHERE id = $2")
+        .bind(updated_key)
         .bind(passkey_id)
         .execute(&state.pool)
-        .await;
-    let _ = sqlx::query("UPDATE webauthn_challenges SET consumed_at = now() WHERE id = $1")
-        .bind(challenge_id)
-        .execute(&state.pool)
-        .await;
+        .await
+        .is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if let Err(error) =
+        sqlx::query("UPDATE webauthn_challenges SET consumed_at = now() WHERE id = $1")
+            .bind(challenge_id)
+            .execute(&state.pool)
+            .await
+    {
+        tracing::warn!(?error, "could not mark the login challenge as consumed");
+    }
     let (session_token, session_hash, csrf) = new_secret_triplet();
     if sqlx::query("INSERT INTO sessions (user_id, token_hash, csrf_secret, expires_at) VALUES ($1, $2, $3, now() + interval '30 days')")
         .bind(user_id).bind(session_hash).bind(csrf.as_slice()).execute(&state.pool).await.is_err() {
@@ -987,13 +1112,20 @@ async fn authenticated_user(pool: &PgPool, headers: &HeaderMap) -> Option<(Uuid,
     let token = cookie_value(headers, "__Host-wishlist_session")?;
     let hash = Sha256::digest(token.as_bytes()).to_vec();
     let row = sqlx::query_as::<_, (Uuid, Vec<u8>)>(
-        "SELECT user_id, csrf_secret FROM sessions WHERE token_hash = $1 AND expires_at > now()",
+        "SELECT user_id, csrf_secret FROM sessions WHERE token_hash = $1 AND expires_at > now() AND last_seen_at > now() - interval '14 days'",
     )
-    .bind(hash)
+    .bind(&hash)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten()?;
+    // Refresh at most hourly so the idle timeout does not add a write per request.
+    let _ = sqlx::query(
+        "UPDATE sessions SET last_seen_at = now() WHERE token_hash = $1 AND last_seen_at < now() - interval '1 hour'",
+    )
+    .bind(&hash)
+    .execute(pool)
+    .await;
     let csrf: [u8; 32] = row.1.try_into().ok()?;
     Some((row.0, csrf))
 }
@@ -1216,14 +1348,24 @@ async fn add_passkey_start(State(state): State<AppState>, headers: HeaderMap) ->
     let Ok(Some((account_name, display_name))) = user else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let (options, registration) =
-        match state
-            .webauthn
-            .start_passkey_registration(user_id, &account_name, &display_name, None)
-        {
-            Ok(value) => value,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
+    let existing =
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT credential_id FROM passkeys WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(webauthn_rs::prelude::CredentialID::from)
+            .collect::<Vec<_>>();
+    let (options, registration) = match state.webauthn.start_passkey_registration(
+        user_id,
+        &account_name,
+        &display_name,
+        Some(existing),
+    ) {
+        Ok(value) => value,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
     let options = match resident_registration_options(options) {
         Ok(options) => options,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -1333,7 +1475,7 @@ async fn add_passkey_finish(
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
-async fn recovery_codes_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn reauthentication_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -1392,38 +1534,47 @@ async fn recovery_codes_start(State(state): State<AppState>, headers: HeaderMap)
     response
 }
 
-async fn recovery_codes_finish(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(value): Json<Value>,
-) -> Response {
-    let Some((user_id, challenge_id)) = pending_ceremony(&headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+struct Reauthenticated {
+    user_id: Uuid,
+    credential_id: Vec<u8>,
+    encoded_passkey: Vec<u8>,
+}
+
+/// Proves the signed-in user holds one of their passkeys right now. Used before
+/// sensitive actions (regenerating recovery codes, deleting the account) so a
+/// stolen session alone is not enough.
+async fn verify_reauthentication(
+    state: &AppState,
+    headers: &HeaderMap,
+    value: Value,
+) -> Result<Reauthenticated, Box<Response>> {
+    let Some((user_id, challenge_id)) = pending_ceremony(headers) else {
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     };
-    let Some((session_user, csrf)) = authenticated_user(&state.pool, &headers).await else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let Some((session_user, csrf)) = authenticated_user(&state.pool, headers).await else {
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     };
     if session_user != user_id {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     }
     let Some(value_csrf) = headers.get("x-csrf-token").and_then(|v| v.to_str().ok()) else {
-        return StatusCode::FORBIDDEN.into_response();
+        return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
     };
     if !check_csrf_value(value_csrf, &csrf) {
-        return StatusCode::FORBIDDEN.into_response();
+        return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
     }
     let Some(state_data) =
         load_ceremony(&state.pool, user_id, "authentication", challenge_id).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     };
     let Ok(CeremonyState::PasskeyAuthentication(authentication)) =
         serde_json::from_slice::<CeremonyState>(&state_data)
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     };
     let Ok(credential) = serde_json::from_value::<PublicKeyCredential>(value) else {
-        return StatusCode::BAD_REQUEST.into_response();
+        return Err(Box::new(StatusCode::BAD_REQUEST.into_response()));
     };
     let result = match state
         .webauthn
@@ -1431,7 +1582,9 @@ async fn recovery_codes_finish(
     {
         Ok(result) => result,
         Err(_) => {
-            return (StatusCode::UNAUTHORIZED, "Passkey verification failed.").into_response();
+            return Err(Box::new(
+                (StatusCode::UNAUTHORIZED, "Passkey verification failed.").into_response(),
+            ));
         }
     };
     let Some(id) = serde_json::to_value(&credential)
@@ -1439,7 +1592,7 @@ async fn recovery_codes_finish(
         .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_owned))
         .and_then(|id| URL_SAFE_NO_PAD.decode(id.as_bytes()).ok())
     else {
-        return StatusCode::BAD_REQUEST.into_response();
+        return Err(Box::new(StatusCode::BAD_REQUEST.into_response()));
     };
     let stored: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT public_key FROM passkeys WHERE user_id = $1 AND credential_id = $2",
@@ -1451,14 +1604,34 @@ async fn recovery_codes_finish(
     .ok()
     .flatten();
     let Some(stored) = stored else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return Err(Box::new(StatusCode::UNAUTHORIZED.into_response()));
     };
     let Ok(mut passkey) = serde_json::from_slice::<Passkey>(&stored) else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()));
     };
     passkey.update_credential(&result);
     let Ok(encoded_passkey) = serde_json::to_vec(&passkey) else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()));
+    };
+    Ok(Reauthenticated {
+        user_id,
+        credential_id: id,
+        encoded_passkey,
+    })
+}
+
+async fn recovery_codes_finish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(value): Json<Value>,
+) -> Response {
+    let Reauthenticated {
+        user_id,
+        credential_id: id,
+        encoded_passkey,
+    } = match verify_reauthentication(&state, &headers, value).await {
+        Ok(verified) => verified,
+        Err(response) => return *response,
     };
     let mut tx = match state.pool.begin().await {
         Ok(tx) => tx,
@@ -1543,7 +1716,24 @@ async fn remove_passkey(
         let _ = tx.rollback().await;
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let _ = tx.commit().await;
+    if deleted.rows_affected() == 1 {
+        // A removed passkey usually means a lost device, so end every other session.
+        let current = cookie_value(&headers, "__Host-wishlist_session")
+            .map(|token| Sha256::digest(token.as_bytes()).to_vec())
+            .unwrap_or_default();
+        if sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
+            .bind(user_id)
+            .bind(current)
+            .execute(&mut *tx)
+            .await
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    if tx.commit().await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     if deleted.rows_affected() == 1 {
         Redirect::to("/account/passkeys").into_response()
     } else {
@@ -1610,6 +1800,7 @@ async fn recover_account(
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
+        "recovery",
         &account_name,
         &source,
         5,
@@ -1665,20 +1856,29 @@ async fn recover_account(
     response
 }
 
-async fn delete_account(
+async fn delete_account_finish(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(form): Form<DeleteAccountForm>,
+    Json(value): Json<Value>,
 ) -> Response {
-    let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
-        return Redirect::to("/login").into_response();
-    };
-    if !check_csrf_value(&form.csrf, &csrf) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if form.confirmation != "yes" {
+    if headers
+        .get("x-confirm-delete")
+        .and_then(|value| value.to_str().ok())
+        != Some("yes")
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let user_id = match verify_reauthentication(&state, &headers, value).await {
+        Ok(verified) => verified.user_id,
+        Err(response) => return *response,
+    };
+    let image_keys = sqlx::query_scalar::<_, String>(
+        "SELECT i.image_key FROM wishlist_items i JOIN wishlists w ON w.id = i.wishlist_id WHERE w.owner_id = $1 AND i.image_key IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
     if sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(&state.pool)
@@ -1687,7 +1887,10 @@ async fn delete_account(
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let mut response = Redirect::to("/").into_response();
+    for key in image_keys {
+        let _ = tokio::fs::remove_file(state.image_storage_path.join(key)).await;
+    }
+    let mut response = Json(serde_json::json!({"ok": true})).into_response();
     response.headers_mut().insert(
         axum::http::header::SET_COOKIE,
         HeaderValue::from_static(
@@ -1695,12 +1898,6 @@ async fn delete_account(
         ),
     );
     response
-}
-
-#[derive(Deserialize)]
-struct DeleteAccountForm {
-    csrf: String,
-    confirmation: String,
 }
 
 async fn account_wishlists(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1716,6 +1913,26 @@ async fn wishlist_detail(
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    render_wishlist_detail(&state, &headers, user_id, csrf, id, page, None).await
+}
+
+/// Submitted gift preferences that failed validation, shown back to the owner
+/// with their text intact.
+struct SettingsDraft {
+    likes: String,
+    dislikes: String,
+    error: String,
+}
+
+async fn render_wishlist_detail(
+    state: &AppState,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    csrf: [u8; 32],
+    id: Uuid,
+    page: WishlistItemsPage,
+    draft: Option<SettingsDraft>,
+) -> Response {
     let row = sqlx::query_as::<_, (Uuid, String, String, String, String, String, Vec<u8>)>(
         "SELECT id, title, description, likes, dislikes, access_mode::text, public_id FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
     )
@@ -1725,6 +1942,10 @@ async fn wishlist_detail(
     .await;
     let Ok(Some((id, title, description, likes, dislikes, visibility, public_id))) = row else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let (likes, dislikes, settings_error, settings_open) = match draft {
+        Some(draft) => (draft.likes, draft.dislikes, draft.error, true),
+        None => (likes, dislikes, String::new(), false),
     };
     let display_name =
         sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = $1")
@@ -1747,17 +1968,11 @@ async fn wishlist_detail(
             bool,
             i32,
             Option<i32>,
-            bool,
             Option<String>,
         ),
     >(
         r#"SELECT i.id, i.name, i.description, i.price_minor, i.currency, i.product_url,
-                  i.max_quantity, i.is_unlimited, i.sort_order, i.renewal_months,
-                  (i.is_unlimited OR COALESCE((
-                    SELECT SUM(c.quantity) FROM claims c WHERE c.item_id = i.id
-                      AND (i.renewal_months IS NULL OR c.created_at >=
-                           now() - make_interval(months => i.renewal_months))
-                   ), 0) < i.max_quantity), i.image_key
+                  i.max_quantity, i.is_unlimited, i.sort_order, i.renewal_months, i.image_key
            FROM wishlist_items i WHERE i.wishlist_id = $1 ORDER BY i.sort_order, i.id"#,
     )
     .bind(id)
@@ -1786,7 +2001,6 @@ async fn wishlist_detail(
                 unlimited,
                 sort_order,
                 renewal_months,
-                available,
                 image_key,
             )| ItemSummary {
                 id,
@@ -1798,7 +2012,6 @@ async fn wishlist_detail(
                 quantity,
                 unlimited,
                 renewal_months,
-                available,
                 sort_order,
                 price_input: price_minor
                     .map(|amount| minor_to_input(amount, &currency))
@@ -1817,7 +2030,7 @@ async fn wishlist_detail(
             likes,
             dislikes,
             visibility,
-            public_url: absolute_public_url(&headers, &public_id),
+            public_url: absolute_public_url(headers, &public_id),
             items,
             total_items,
             page_start,
@@ -1829,6 +2042,8 @@ async fn wishlist_detail(
         display_name,
         csrf: URL_SAFE_NO_PAD.encode(csrf),
         availability_reopened: page.availability_reopened.as_deref() == Some("1"),
+        settings_error,
+        settings_open,
     })
 }
 
@@ -1900,6 +2115,8 @@ struct UpdateWishlist {
     csrf: String,
 }
 
+const PREFERENCE_LIMIT: usize = 200;
+
 async fn update_wishlist(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1912,26 +2129,53 @@ async fn update_wishlist(
     if !check_csrf_value(&input.csrf, &csrf) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let over_limit = [("Likes", &input.likes), ("Dislikes", &input.dislikes)]
+        .into_iter()
+        .find(|(_, value)| value.chars().count() > PREFERENCE_LIMIT);
+    if let Some((label, value)) = over_limit {
+        let excess = value.chars().count() - PREFERENCE_LIMIT;
+        let draft = SettingsDraft {
+            likes: input.likes.clone(),
+            dislikes: input.dislikes.clone(),
+            error: format!(
+                "{label} is {excess} character{} too long. Shorten it to {PREFERENCE_LIMIT} or fewer. Your text is kept.",
+                if excess == 1 { "" } else { "s" }
+            ),
+        };
+        let mut response = render_wishlist_detail(
+            &state,
+            &headers,
+            user_id,
+            csrf,
+            id,
+            WishlistItemsPage::default(),
+            Some(draft),
+        )
+        .await;
+        if response.status() == StatusCode::OK {
+            *response.status_mut() = StatusCode::BAD_REQUEST;
+        }
+        return response;
+    }
     let title = input.title.trim();
     if title.is_empty()
         || title.chars().count() > 160
         || input.description.chars().count() > 5000
-        || input.likes.chars().count() > 200
-        || input.dislikes.chars().count() > 200
         || !["public", "password"].contains(&input.visibility.as_str())
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let current = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT password_hash FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+    let current = sqlx::query_as::<_, (Option<String>, String)>(
+        "SELECT password_hash, access_mode::text FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
     )
     .bind(id)
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await;
-    let Ok(Some(current_hash)) = current else {
+    let Ok(Some((current_hash, current_mode))) = current else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let revoke_guest_access = current_mode != input.visibility || !input.password.is_empty();
     let password_hash = if input.visibility == "public" {
         None
     } else if input.password.is_empty() {
@@ -1940,17 +2184,25 @@ async fn update_wishlist(
         }
         current_hash
     } else {
-        if input.password.len() < 8 || input.password.len() > 1024 {
+        let length = input.password.chars().count();
+        if !(8..=1024).contains(&length) {
             return (
                 StatusCode::BAD_REQUEST,
                 "Passwords must be at least 8 characters.",
             )
                 .into_response();
         }
-        let salt = SaltString::generate(&mut PasswordOsRng);
-        match Argon2::default().hash_password(input.password.as_bytes(), &salt) {
-            Ok(hash) => Some(hash.to_string()),
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        let password = input.password.clone();
+        let hashed = tokio::task::spawn_blocking(move || {
+            let salt = SaltString::generate(&mut PasswordOsRng);
+            Argon2::default()
+                .hash_password(password.as_bytes(), &salt)
+                .map(|hash| hash.to_string())
+        })
+        .await;
+        match hashed {
+            Ok(Ok(hash)) => Some(hash),
+            _ => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         }
     };
     match sqlx::query(
@@ -1968,8 +2220,12 @@ async fn update_wishlist(
     .await
     {
         Ok(result) if result.rows_affected() == 1 => {
-            let _ = sqlx::query("DELETE FROM wishlist_access_sessions WHERE wishlist_id = $1")
-                .bind(id).execute(&state.pool).await;
+            if revoke_guest_access {
+                let _ = sqlx::query("DELETE FROM wishlist_access_sessions WHERE wishlist_id = $1")
+                    .bind(id)
+                    .execute(&state.pool)
+                    .await;
+            }
             Redirect::to(&format!("/account/wishlists/{id}")).into_response()
         }
         Ok(_) => StatusCode::NOT_FOUND.into_response(),
@@ -1996,7 +2252,10 @@ async fn delete_wishlist(
     }
     match sqlx::query("UPDATE wishlists SET deleted_at = now() WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL")
         .bind(id).bind(user_id).execute(&state.pool).await {
-        Ok(_) => Redirect::to("/account/wishlists").into_response(),
+        Ok(result) if result.rows_affected() == 1 => {
+            Redirect::to("/account/wishlists").into_response()
+        }
+        Ok(_) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -2017,35 +2276,39 @@ struct NewItem {
 
 struct ParsedItem {
     form: NewItem,
-    photo: Option<(String, Vec<u8>)>,
+    photo: Option<Vec<u8>>,
     remove_photo: bool,
 }
 
-async fn parse_item_multipart(mut multipart: Multipart) -> Result<ParsedItem, ()> {
+const PHOTO_HINT: &str = "Use a JPG, PNG or WebP image up to 5 MB.";
+
+async fn parse_item_multipart(mut multipart: Multipart) -> Result<ParsedItem, &'static str> {
+    const UNREADABLE: &str = "The form could not be read.";
     let mut values = HashMap::<String, String>::new();
     let mut photo = None;
-    while let Some(field) = multipart.next_field().await.map_err(|_| ())? {
-        let name = field.name().ok_or(())?.to_owned();
+    while let Some(field) = multipart.next_field().await.map_err(|_| UNREADABLE)? {
+        let name = field.name().ok_or(UNREADABLE)?.to_owned();
         if name == "photo" {
-            if field.file_name().is_some() {
-                let bytes = field.bytes().await.map_err(|_| ())?;
-                if !bytes.is_empty() {
-                    if bytes.len() > 5 * 1024 * 1024 {
-                        return Err(());
-                    }
-                    let ext = validate_image(&bytes).ok_or(())?;
-                    photo = Some((ext.to_owned(), bytes.to_vec()));
+            let is_file = field.file_name().is_some();
+            let bytes = field.bytes().await.map_err(|_| PHOTO_HINT)?;
+            if is_file && !bytes.is_empty() {
+                if bytes.len() > 5 * 1024 * 1024 {
+                    return Err(PHOTO_HINT);
                 }
-            } else {
-                let _ = field.bytes().await.map_err(|_| ())?;
+                photo = Some(bytes.to_vec());
             }
         } else {
-            let value = field.text().await.map_err(|_| ())?;
+            let value = field.text().await.map_err(|_| UNREADABLE)?;
             values.insert(name, value);
         }
     }
     let take = |name: &str| values.get(name).cloned().unwrap_or_default();
-    let quantity = take("quantity").parse().map_err(|_| ())?;
+    let unlimited = values.get("unlimited").cloned();
+    let quantity = match take("quantity").trim().parse() {
+        Ok(quantity) => quantity,
+        Err(_) if unlimited.is_some() => 1,
+        Err(_) => return Err("Choose a valid quantity."),
+    };
     let start = values.get("start").and_then(|s| s.parse().ok());
     let remove_photo = take("remove_photo") == "yes";
     Ok(ParsedItem {
@@ -2053,7 +2316,7 @@ async fn parse_item_multipart(mut multipart: Multipart) -> Result<ParsedItem, ()
             name: take("name"),
             description: take("description"),
             quantity,
-            unlimited: values.get("unlimited").cloned(),
+            unlimited,
             renewal_months: values.get("renewal_months").cloned(),
             price: take("price"),
             currency: take("currency"),
@@ -2066,7 +2329,70 @@ async fn parse_item_multipart(mut multipart: Multipart) -> Result<ParsedItem, ()
     })
 }
 
-fn validate_image(bytes: &[u8]) -> Option<&'static str> {
+struct ValidItem<'a> {
+    name: &'a str,
+    description: &'a str,
+    renewal_months: Option<i32>,
+    currency: String,
+    price_minor: Option<i64>,
+    product_url: Option<String>,
+}
+
+/// Mirrors the database CHECK constraints so bad input becomes a 400 rather
+/// than a 500 (a NUL byte, for example, is rejected by PostgreSQL text).
+fn validate_item(input: &NewItem) -> Option<ValidItem<'_>> {
+    let name = input.name.trim();
+    let free_text = [
+        &input.name,
+        &input.description,
+        &input.price,
+        &input.product_url,
+    ];
+    if name.is_empty()
+        || name.chars().count() > 200
+        || input.description.chars().count() > 5000
+        || !(1..=100000).contains(&input.quantity)
+        || free_text.iter().any(|value| value.contains('\0'))
+    {
+        return None;
+    }
+    let renewal_months = parse_renewal_months(input.renewal_months.as_deref())?;
+    let currency = input.currency.trim().to_ascii_uppercase();
+    let price_minor = parse_price(&input.price, &currency)?;
+    if !valid_currency(&currency) || !valid_product_url(&input.product_url) {
+        return None;
+    }
+    Some(ValidItem {
+        name,
+        description: input.description.trim(),
+        renewal_months,
+        currency,
+        price_minor,
+        product_url: optional_trimmed(&input.product_url),
+    })
+}
+
+/// Decoding is CPU heavy, so it runs off the async workers and only for
+/// requests that already passed authentication and CSRF.
+async fn decode_photo(bytes: Option<Vec<u8>>) -> Result<Option<(String, Vec<u8>)>, ()> {
+    let Some(bytes) = bytes else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || {
+        sanitise_image(&bytes).map(|(extension, cleaned)| (extension.to_owned(), cleaned))
+    })
+    .await
+    .map_err(|_| ())?
+    .map(Some)
+    .ok_or(())
+}
+
+/// Decodes and re-encodes an upload. Re-encoding validates the image fully and
+/// drops metadata such as EXIF GPS coordinates, which anyone with the list link
+/// could otherwise download. The orientation is applied first so photos taken
+/// on a phone are not left sideways.
+fn sanitise_image(bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    use image::ImageDecoder;
     use std::io::Cursor;
     let (format, extension) = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         (image::ImageFormat::Jpeg, "jpg")
@@ -2083,7 +2409,19 @@ fn validate_image(bytes: &[u8]) -> Option<&'static str> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().ok().map(|_| extension)
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(orientation);
+    let mut cleaned = Cursor::new(Vec::new());
+    match format {
+        image::ImageFormat::Jpeg => {
+            let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cleaned, 90);
+            picture.to_rgb8().write_with_encoder(encoder).ok()?;
+        }
+        _ => picture.write_to(&mut cleaned, format).ok()?,
+    }
+    Some((extension, cleaned.into_inner()))
 }
 
 async fn store_photo(
@@ -2121,6 +2459,21 @@ async fn item_image(
     {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // The URL stays the same when an owner replaces a photo, so revalidate
+    // against the storage key instead of caching blindly.
+    let etag = format!("\"{key}\"");
+    let cache = (axum::http::header::CACHE_CONTROL, "private, no-cache");
+    if headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == etag)
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [cache, (axum::http::header::ETAG, etag.as_str())],
+        )
+            .into_response();
+    }
     let bytes = match tokio::fs::read(state.image_storage_path.join(&key)).await {
         Ok(bytes) => bytes,
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -2132,7 +2485,15 @@ async fn item_image(
     } else {
         "image/webp"
     };
-    ([(axum::http::header::CONTENT_TYPE, content_type)], bytes).into_response()
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, content_type),
+            cache,
+            (axum::http::header::ETAG, etag.as_str()),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn create_item(
@@ -2141,40 +2502,24 @@ async fn create_item(
     headers: HeaderMap,
     multipart: Multipart,
 ) -> Response {
-    let Ok(parsed) = parse_item_multipart(multipart).await else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Use a JPG, PNG or WebP image up to 5 MB.",
-        )
-            .into_response();
-    };
-    let input = parsed.form;
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let parsed = match parse_item_multipart(multipart).await {
+        Ok(parsed) => parsed,
+        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+    };
+    let input = parsed.form;
     if !check_csrf_value(&input.csrf, &csrf) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let name = input.name.trim();
-    if name.is_empty()
-        || name.chars().count() > 200
-        || input.description.chars().count() > 5000
-        || !(1..=100000).contains(&input.quantity)
-    {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let Some(renewal_months) = parse_renewal_months(input.renewal_months.as_deref()) else {
+    let Some(valid) = validate_item(&input) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let currency = input.currency.trim().to_ascii_uppercase();
-    let Some(price_minor) = parse_price(&input.price, &currency) else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let Ok(photo) = decode_photo(parsed.photo).await else {
+        return (StatusCode::BAD_REQUEST, PHOTO_HINT).into_response();
     };
-    if !valid_currency(&currency) || !valid_product_url(&input.product_url) {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let product_url = optional_trimmed(&input.product_url);
-    let image_key = match parsed.photo.as_ref() {
+    let image_key = match photo.as_ref() {
         Some(photo) => match store_photo(&state.image_storage_path, photo).await {
             Ok(key) => Some(key),
             Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -2182,7 +2527,7 @@ async fn create_item(
         None => None,
     };
     let result = sqlx::query("INSERT INTO wishlist_items (wishlist_id, name, description, price_minor, currency, product_url, image_key, max_quantity, is_unlimited, renewal_months, sort_order) SELECT id, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE((SELECT MAX(sort_order) + 1 FROM wishlist_items WHERE wishlist_id = $1), 0) FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL")
-        .bind(id).bind(user_id).bind(name).bind(input.description.trim()).bind(price_minor).bind(currency).bind(product_url).bind(&image_key).bind(input.quantity).bind(input.unlimited.is_some()).bind(renewal_months).execute(&state.pool).await;
+        .bind(id).bind(user_id).bind(valid.name).bind(valid.description).bind(valid.price_minor).bind(&valid.currency).bind(&valid.product_url).bind(&image_key).bind(input.quantity).bind(input.unlimited.is_some()).bind(valid.renewal_months).execute(&state.pool).await;
     match result {
         Ok(result) if result.rows_affected() == 1 => {
             let count = sqlx::query_scalar::<_, i64>(
@@ -2282,7 +2627,8 @@ fn optional_trimmed(value: &str) -> Option<String> {
 fn valid_product_url(value: &str) -> bool {
     let value = value.trim();
     value.is_empty()
-        || url::Url::parse(value).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+        || (value.chars().count() <= 2048
+            && url::Url::parse(value).is_ok_and(|url| matches!(url.scheme(), "http" | "https")))
 }
 
 async fn update_item(
@@ -2291,45 +2637,30 @@ async fn update_item(
     headers: HeaderMap,
     multipart: Multipart,
 ) -> Response {
-    let Ok(parsed) = parse_item_multipart(multipart).await else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Use a JPG, PNG or WebP image up to 5 MB.",
-        )
-            .into_response();
-    };
-    let input = parsed.form;
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let parsed = match parse_item_multipart(multipart).await {
+        Ok(parsed) => parsed,
+        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+    };
+    let input = parsed.form;
     if !check_csrf_value(&input.csrf, &csrf) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let name = input.name.trim();
-    if name.is_empty()
-        || name.chars().count() > 200
-        || input.description.chars().count() > 5000
-        || !(1..=100000).contains(&input.quantity)
-    {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let Some(renewal_months) = parse_renewal_months(input.renewal_months.as_deref()) else {
+    let Some(valid) = validate_item(&input) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let currency = input.currency.trim().to_ascii_uppercase();
-    let Some(price_minor) = parse_price(&input.price, &currency) else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let Ok(photo) = decode_photo(parsed.photo).await else {
+        return (StatusCode::BAD_REQUEST, PHOTO_HINT).into_response();
     };
-    if !valid_currency(&currency) || !valid_product_url(&input.product_url) {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
     let old_key = sqlx::query_scalar::<_, Option<String>>(
         "SELECT i.image_key FROM wishlist_items i JOIN wishlists w ON w.id=i.wishlist_id WHERE i.id=$1 AND i.wishlist_id=$2 AND w.owner_id=$3 AND w.deleted_at IS NULL",
     ).bind(item_id).bind(wishlist_id).bind(user_id).fetch_optional(&state.pool).await;
     let Ok(Some(old_key)) = old_key else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let replacement = match parsed.photo.as_ref() {
+    let replacement = match photo.as_ref() {
         Some(photo) => match store_photo(&state.image_storage_path, photo).await {
             Ok(key) => Some(key),
             Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -2340,8 +2671,8 @@ async fn update_item(
     let resulting_key = replacement.clone();
     let result = sqlx::query(
         "UPDATE wishlist_items i SET name=$1, description=$2, price_minor=$3, currency=$4, product_url=$5, max_quantity=$6, is_unlimited=$7, renewal_months=$8, image_key=CASE WHEN $9 THEN $10 ELSE i.image_key END, updated_at=now() FROM wishlists w WHERE i.id=$11 AND i.wishlist_id=$12 AND w.id=i.wishlist_id AND w.owner_id=$13 AND w.deleted_at IS NULL",
-    ).bind(name).bind(input.description.trim()).bind(price_minor).bind(currency).bind(optional_trimmed(&input.product_url))
-        .bind(input.quantity).bind(input.unlimited.is_some()).bind(renewal_months).bind(change_image).bind(resulting_key.as_deref()).bind(item_id).bind(wishlist_id).bind(user_id)
+    ).bind(valid.name).bind(valid.description).bind(valid.price_minor).bind(&valid.currency).bind(&valid.product_url)
+        .bind(input.quantity).bind(input.unlimited.is_some()).bind(valid.renewal_months).bind(change_image).bind(resulting_key.as_deref()).bind(item_id).bind(wishlist_id).bind(user_id)
         .execute(&state.pool).await;
     match result {
         Ok(result) if result.rows_affected() == 1 => {
@@ -2460,7 +2791,7 @@ async fn delete_item(
     let image_key = sqlx::query_scalar::<_, Option<String>>(
         "SELECT i.image_key FROM wishlist_items i JOIN wishlists w ON w.id=i.wishlist_id WHERE i.id=$1 AND i.wishlist_id=$2 AND w.owner_id=$3 AND w.deleted_at IS NULL",
     ).bind(item_id).bind(id).bind(user_id).fetch_optional(&state.pool).await;
-    let result = sqlx::query("DELETE FROM wishlist_items i USING wishlists w WHERE i.id = $1 AND i.wishlist_id = w.id AND w.id = $2 AND w.owner_id = $3")
+    let result = sqlx::query("DELETE FROM wishlist_items i USING wishlists w WHERE i.id = $1 AND i.wishlist_id = w.id AND w.id = $2 AND w.owner_id = $3 AND w.deleted_at IS NULL")
         .bind(item_id).bind(id).bind(user_id).execute(&state.pool).await;
     match result {
         Ok(result) if result.rows_affected() == 1 => {
@@ -2519,21 +2850,6 @@ async fn reopen_item_availability(
 
     // Aged-out recurring claims remain valid and manageable; only claims that
     // currently count against availability are invalidated.
-    let revoked_links = match sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(
-        r#"SELECT c.token_hash, w.public_id FROM claims c
-           JOIN wishlist_items i ON i.id = c.item_id
-           JOIN wishlists w ON w.id = i.wishlist_id
-           WHERE i.id = $1
-             AND (i.renewal_months IS NULL OR c.created_at >=
-                  now() - make_interval(months => i.renewal_months))"#,
-    )
-    .bind(item_id)
-    .fetch_all(&mut *tx)
-    .await
-    {
-        Ok(hashes) => hashes,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
     if sqlx::query(
         r#"DELETE FROM claims c USING wishlist_items i
            WHERE c.item_id = i.id AND i.id = $1
@@ -2546,19 +2862,6 @@ async fn reopen_item_availability(
     .is_err()
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    for (hash, public_id) in revoked_links {
-        if sqlx::query(
-            "INSERT INTO revoked_claim_links (token_hash, public_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(hash)
-        .bind(public_id)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-        {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
     }
     if tx.commit().await.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -2715,6 +3018,7 @@ async fn create_claim(
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
+        "claim",
         &form.item_id.to_string(),
         &source,
         60,
@@ -2739,6 +3043,14 @@ async fn create_claim(
         return StatusCode::FORBIDDEN.into_response();
     }
 
+    // Resolve everything that needs the pool before holding a transaction
+    // connection, otherwise concurrent claims can exhaust the pool and wait
+    // on each other.
+    let viewer_id = authenticated_user(&state.pool, &headers)
+        .await
+        .map(|(id, _)| id);
+    let vault = claim_vault_id(&state.pool, &headers).await;
+
     // Serialize claims for an item by locking its row before reading claims.
     // This prevents concurrent transactions from overselling limited items.
     let mut tx = match state.pool.begin().await {
@@ -2761,10 +3073,7 @@ async fn create_claim(
         let _ = tx.rollback().await;
         return StatusCode::NOT_FOUND.into_response();
     };
-    if authenticated_user(&state.pool, &headers)
-        .await
-        .is_some_and(|(id, _)| id == owner_id)
-    {
+    if viewer_id == Some(owner_id) {
         let _ = tx.rollback().await;
         return (
             StatusCode::FORBIDDEN,
@@ -2823,7 +3132,6 @@ async fn create_claim(
                 .into_response();
         }
     }
-    let vault = claim_vault_id(&state.pool, &headers).await;
     let mut new_vault = None;
     let vault_id = if let Some(id) = vault {
         id
@@ -2961,6 +3269,7 @@ async fn verify_wishlist_password(
     let source = source_key(connect);
     if !within_rate_limit(
         &state.rate_limiter,
+        "wishlist-password",
         &public_id,
         &source,
         10,
@@ -2984,11 +3293,16 @@ async fn verify_wishlist_password(
     let Ok(Some((wishlist_id, title, Some(encoded), owner_name))) = result else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let verified = PasswordHash::new(&encoded).ok().is_some_and(|hash| {
-        Argon2::default()
-            .verify_password(form.password.as_bytes(), &hash)
-            .is_ok()
-    });
+    let password = form.password.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&encoded).ok().is_some_and(|hash| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &hash)
+                .is_ok()
+        })
+    })
+    .await
+    .unwrap_or(false);
     if !verified {
         return render(WishlistPasswordTemplate {
             title,
@@ -3051,65 +3365,6 @@ async fn has_public_access(pool: &PgPool, headers: &HeaderMap, public_id: &[u8])
     }
 }
 
-async fn manage_claim(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    let Some(hash) = claim_hash(&token) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    match sqlx::query_as::<_, (String, i32)>(
-        "SELECT i.name, c.quantity FROM claims c JOIN wishlist_items i ON i.id = c.item_id WHERE c.token_hash = $1",
-    ).bind(&hash).fetch_optional(&state.pool).await {
-        Ok(Some((item_name, quantity))) => render(ClaimManageTemplate { item_name, quantity, token }),
-        Ok(None) => {
-            let revoked = sqlx::query_scalar::<_, Vec<u8>>(
-                "SELECT public_id FROM revoked_claim_links WHERE token_hash = $1",
-            )
-            .bind(&hash)
-            .fetch_one(&state.pool)
-            .await;
-            match revoked {
-                Ok(public_id) => render(InactiveClaimTemplate {
-                    public_id: URL_SAFE_NO_PAD.encode(public_id),
-                }),
-                Err(sqlx::Error::RowNotFound) => StatusCode::NOT_FOUND.into_response(),
-                Err(error) => {
-                    tracing::error!(?error, "revoked claim lookup failed");
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                }
-            }
-        }
-        Err(error) => {
-            tracing::error!(?error, "claim lookup failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-async fn release_claim(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    let Some(hash) = claim_hash(&token) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    match sqlx::query("DELETE FROM claims WHERE token_hash = $1")
-        .bind(hash)
-        .execute(&state.pool)
-        .await
-    {
-        Ok(result) if result.rows_affected() == 1 => Redirect::to("/").into_response(),
-        Ok(_) => StatusCode::NOT_FOUND.into_response(),
-        Err(error) => {
-            tracing::error!(?error, "claim release failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-fn claim_hash(token: &str) -> Option<Vec<u8>> {
-    let decoded = URL_SAFE_NO_PAD.decode(token.as_bytes()).ok()?;
-    if decoded.len() != 32 {
-        return None;
-    }
-    Some(Sha256::digest(decoded).to_vec())
-}
-
 fn render<T: Template>(template: T) -> Response {
     match template.render() {
         Ok(html) => (StatusCode::OK, Html(html)).into_response(),
@@ -3169,6 +3424,34 @@ mod tests {
     use axum::{body::Body, http::Request};
     use sqlx::postgres::PgPoolOptions;
     use tower::ServiceExt;
+
+    /// Database-backed tests must never silently pass: a green run without a
+    /// database would hide every claim, recovery and invite invariant.
+    fn require_database_url() -> String {
+        std::env::var("DATABASE_URL").expect(
+            "DATABASE_URL must point at a disposable test database; run `npm run test:rust:local`",
+        )
+    }
+
+    async fn page_body(app: &Router, uri: &str, cookie: &str) -> Vec<u8> {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        http_body_util::BodyExt::collect(response.into_body())
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec()
+    }
 
     #[test]
     fn claim_release_origin_check_handles_default_ports_and_reverse_proxies() {
@@ -3238,15 +3521,37 @@ mod tests {
         let png = base64::engine::general_purpose::STANDARD
             .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
             .unwrap();
-        assert_eq!(validate_image(&png), Some("png"));
-        assert_eq!(validate_image(b"not an image"), None);
+        assert_eq!(
+            sanitise_image(&png).map(|(extension, _)| extension),
+            Some("png")
+        );
+        assert!(sanitise_image(b"not an image").is_none());
+    }
+
+    #[test]
+    fn image_sanitising_strips_exif_metadata_and_keeps_pixels() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = jpeg.into_inner();
+        let payload = b"Exif\0\0GPS-LATITUDE-51.5";
+        let mut with_exif = vec![0xff, 0xd8, 0xff, 0xe1];
+        with_exif.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        with_exif.extend_from_slice(payload);
+        with_exif.extend_from_slice(&jpeg[2..]);
+        assert!(with_exif.windows(3).any(|window| window == b"GPS"));
+
+        let (extension, cleaned) = sanitise_image(&with_exif).unwrap();
+        assert_eq!(extension, "jpg");
+        assert!(!cleaned.windows(3).any(|window| window == b"GPS"));
+        let decoded = image::load_from_memory(&cleaned).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 4));
     }
 
     #[tokio::test]
     async fn claims_are_private_to_owners_and_quantity_is_transactional() {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            return;
-        };
+        let database_url = require_database_url();
         let pool = PgPoolOptions::new()
             .max_connections(8)
             .connect(&database_url)
@@ -3283,7 +3588,7 @@ mod tests {
         tokio::fs::create_dir_all(&image_storage_path)
             .await
             .unwrap();
-        let app = router(pool.clone(), webauthn, image_storage_path);
+        let app = router(pool.clone(), webauthn, image_storage_path, false);
         let owner_uri = Request::builder()
             .uri("/account/wishlists")
             .header("cookie", format!("__Host-wishlist_session={session_token}"))
@@ -3326,6 +3631,17 @@ mod tests {
             .await
             .unwrap()
             .to_bytes();
+        let owner_cookie = format!("__Host-wishlist_session={session_token}");
+        let owner_pages = [
+            "/account".to_owned(),
+            "/account/wishlists".to_owned(),
+            format!("/account/wishlists/{wishlist_id}"),
+            format!("/w/{public_id}"),
+        ];
+        let mut owner_pages_before = Vec::new();
+        for uri in &owner_pages {
+            owner_pages_before.push(page_body(&app, uri, &owner_cookie).await);
+        }
         let claim_request = || {
             Request::builder()
                 .method("POST")
@@ -3501,6 +3817,12 @@ mod tests {
             owner_public_before, owner_public_after,
             "owner rendering of public URL must not expose claimed quantities"
         );
+        for (uri, before_page) in owner_pages.iter().zip(&owner_pages_before) {
+            assert!(
+                *before_page == page_body(&app, uri, &owner_cookie).await,
+                "{uri} is owner-facing and must not change when a visitor claims an item"
+            );
+        }
         sqlx::query("UPDATE wishlist_items SET renewal_months = 6 WHERE id = $1")
             .bind(item_id)
             .execute(&pool)
@@ -3612,7 +3934,7 @@ mod tests {
                 Request::builder()
                     .method("POST")
                     .uri(format!("{private_url}/claim"))
-                    .header("cookie", access_cookie)
+                    .header("cookie", access_cookie.clone())
                     .header("content-type", "application/x-www-form-urlencoded")
                     .body(Body::from(format!("item_id={private_item_id}&quantity=1")))
                     .unwrap(),
@@ -3620,6 +3942,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(protected_claim.status(), StatusCode::SEE_OTHER);
+
+        // Denied and replay paths for password-protected lists.
+        let wrong_password = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("{private_url}/password"))
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from("password=not+the+password"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            wrong_password
+                .headers()
+                .get(axum::http::header::SET_COOKIE)
+                .is_none(),
+            "a wrong password must not grant access"
+        );
+        let claim_attempt = |cookie: Option<String>| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(format!("{private_url}/claim"))
+                .header("content-type", "application/x-www-form-urlencoded");
+            if let Some(cookie) = cookie {
+                request = request.header("cookie", cookie);
+            }
+            request
+                .body(Body::from(format!("item_id={private_item_id}&quantity=1")))
+                .unwrap()
+        };
+        let without_grant = app.clone().oneshot(claim_attempt(None)).await.unwrap();
+        assert_eq!(without_grant.status(), StatusCode::FORBIDDEN);
+        sqlx::query("UPDATE wishlist_access_sessions SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE wishlist_id = $1")
+            .bind(private_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let expired_view = page_body(&app, &private_url, &access_cookie).await;
+        assert!(
+            !String::from_utf8(expired_view)
+                .unwrap()
+                .contains("Secret item"),
+            "an expired grant must not unlock the list"
+        );
+        let expired_claim = app
+            .clone()
+            .oneshot(claim_attempt(Some(access_cookie.clone())))
+            .await
+            .unwrap();
+        assert_eq!(expired_claim.status(), StatusCode::FORBIDDEN);
 
         let vault_claim_id: Uuid = sqlx::query_scalar("SELECT id FROM claims WHERE item_id = $1")
             .bind(item_id)
@@ -3667,7 +4042,6 @@ mod tests {
             "releasing the original aged-out claim must not delete the newer claim"
         );
 
-        let reopened_token = URL_SAFE_NO_PAD.encode([9u8; 32]);
         sqlx::query("INSERT INTO claims (item_id, quantity, token_hash) VALUES ($1, 1, $2)")
             .bind(item_id)
             .bind(Sha256::digest([9u8; 32]).to_vec())
@@ -3699,24 +4073,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reopen_response.status(), StatusCode::SEE_OTHER);
-        let inactive = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/claims/manage/{reopened_token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(inactive.status(), StatusCode::OK);
-        let inactive_body = http_body_util::BodyExt::collect(inactive.into_body())
-            .await
-            .unwrap()
-            .to_bytes();
-        let inactive_html = String::from_utf8(inactive_body.to_vec()).unwrap();
-        assert!(inactive_html.contains("This claim is no longer active"));
-        assert!(inactive_html.contains(&format!("/w/{public_id}")));
         let active_count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM claims WHERE item_id = $1 AND created_at >= now() - interval '6 months'",
         )
@@ -3897,9 +4253,7 @@ mod tests {
 
     #[tokio::test]
     async fn registration_invites_reject_expired_and_consumed_tokens() {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            return;
-        };
+        let database_url = require_database_url();
         let pool = PgPoolOptions::new()
             .max_connections(2)
             .connect(&database_url)
@@ -3945,6 +4299,196 @@ mod tests {
         sqlx::query("DELETE FROM registration_invites WHERE token_hash IN ($1, $2)")
             .bind(valid_hash)
             .bind(expired_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn rate_limiter_does_not_charge_rejected_requests_and_isolates_sources() {
+        let limiter = RateLimiter::default();
+        let window = Duration::from_secs(60);
+        for (source, expected) in [
+            ("203.0.113.1", true),
+            ("203.0.113.1", true),
+            ("203.0.113.1", false),
+            ("203.0.113.2", true),
+        ] {
+            assert_eq!(
+                within_rate_limit(&limiter, "recovery", "victim", source, 2, window),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limiter_stays_bounded_without_locking_out_other_callers() {
+        let limiter = RateLimiter::default();
+        let window = Duration::from_secs(3600);
+        for index in 0..(MAX_TRACKED_RATE_KEYS + 500) {
+            assert!(limiter.allow(&[(format!("flood:{index}"), 1)], window));
+        }
+        let tracked = limiter.attempts.lock().unwrap().len();
+        assert!(tracked <= MAX_TRACKED_RATE_KEYS, "{tracked}");
+        assert!(within_rate_limit(
+            &limiter,
+            "login-start",
+            "discoverable",
+            "198.51.100.7",
+            10,
+            window
+        ));
+    }
+
+    #[test]
+    fn forwarded_client_ip_only_trusts_the_proxy_appended_entry() {
+        for (header, expected) in [
+            ("203.0.113.9", Some("203.0.113.9")),
+            ("198.51.100.1, 203.0.113.9", Some("203.0.113.9")),
+            ("203.0.113.9, not-an-ip", Some("203.0.113.9")),
+            ("garbage", None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", header.parse().unwrap());
+            assert_eq!(
+                forwarded_client_ip(&headers).map(|ip| ip.to_string()),
+                expected.map(str::to_owned),
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn item_validation_maps_database_limits_to_rejections() {
+        let valid = || NewItem {
+            name: "Kettle".to_owned(),
+            description: String::new(),
+            quantity: 1,
+            unlimited: None,
+            renewal_months: None,
+            price: "10.00".to_owned(),
+            currency: "GBP".to_owned(),
+            product_url: "https://example.com/kettle".to_owned(),
+            csrf: String::new(),
+            start: None,
+        };
+        assert!(validate_item(&valid()).is_some());
+        type Mutation = fn(&mut NewItem);
+        let cases: [(&str, Mutation); 6] = [
+            ("empty name", |i| i.name = "  ".to_owned()),
+            ("NUL byte", |i| i.name = "a\0b".to_owned()),
+            ("overlong url", |i| {
+                i.product_url = format!("https://example.com/{}", "a".repeat(2100));
+            }),
+            ("script url", |i| {
+                i.product_url = "javascript:alert(1)".to_owned()
+            }),
+            ("zero quantity", |i| i.quantity = 0),
+            ("negative price", |i| i.price = "-1".to_owned()),
+        ];
+        for (label, mutate) in cases {
+            let mut item = valid();
+            mutate(&mut item);
+            assert!(validate_item(&item).is_none(), "{label}");
+        }
+    }
+
+    #[test]
+    fn origin_validation_requires_https_away_from_localhost() {
+        for (origin, accepted) in [
+            ("https://wishlist.example", true),
+            ("http://localhost:3000", true),
+            ("http://127.0.0.1:3000", true),
+            ("http://wishlist.example", false),
+        ] {
+            let url = url::Url::parse(origin).unwrap();
+            assert_eq!(
+                crate::config::Settings::validate_origin(&url).is_ok(),
+                accepted,
+                "{origin}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn registration_consumes_one_invite_and_abandoned_registrations_return_it() {
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&require_database_url())
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let register = |hash: Option<Vec<u8>>| {
+            let pool = pool.clone();
+            async move {
+                let user_id = Uuid::new_v4();
+                let mut handle = [0u8; 32];
+                OsRng.fill_bytes(&mut handle);
+                let name = format!("invite-{}", &user_id.simple().to_string()[..12]);
+                let created =
+                    create_registering_user(&pool, user_id, &handle, &name, "Invitee", hash)
+                        .await
+                        .unwrap();
+                (user_id, created)
+            }
+        };
+        // An existing user guarantees the instance is past bootstrap.
+        let (existing, _) = register(None).await;
+        let mut secret = [0u8; 32];
+        OsRng.fill_bytes(&mut secret);
+        let hash = Sha256::digest(secret).to_vec();
+        sqlx::query("INSERT INTO registration_invites (token_hash, expires_at) VALUES ($1, now() + interval '7 days')")
+            .bind(&hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let (without_invite, created) = register(None).await;
+        assert!(!created, "registration without an invite must be refused");
+        let (first, created) = register(Some(hash.clone())).await;
+        assert!(created);
+        let (second, created) = register(Some(hash.clone())).await;
+        assert!(!created, "an invite can be used once");
+
+        discard_registering_user(&pool, first).await;
+        let (third, created) = register(Some(hash.clone())).await;
+        assert!(
+            created,
+            "discarding a failed start must hand the invite back"
+        );
+
+        sqlx::query("UPDATE users SET created_at = now() - interval '2 hours' WHERE id = $1")
+            .bind(third)
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::maintenance::purge_expired(&pool).await.unwrap();
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE id = ANY($1)")
+            .bind(vec![without_invite, first, second, third])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(remaining, 0);
+        let returned: bool = sqlx::query_scalar(
+            "SELECT used_at IS NULL FROM registration_invites WHERE token_hash = $1",
+        )
+        .bind(&hash)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(
+            returned,
+            "the purge must return the invite of an abandoned registration"
+        );
+
+        sqlx::query("DELETE FROM registration_invites WHERE token_hash = $1")
+            .bind(hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(existing)
             .execute(&pool)
             .await
             .unwrap();

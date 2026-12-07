@@ -5,6 +5,8 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 cd "$project_dir"
 
+# Dumps hold account data and credential hashes; keep them private.
+umask 077
 backup_file=${1:-"backups/wishlist-$(date -u +%Y%m%dT%H%M%SZ).dump"}
 images_file="$backup_file.images.tar.gz"
 backup_dir=$(dirname -- "$backup_file")

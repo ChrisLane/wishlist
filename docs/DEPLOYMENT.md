@@ -19,13 +19,34 @@ Set `RP_ID` to the public DNS relying-party domain (for example,
 (`https://wishlist.example.org`). Put the app behind a TLS-terminating reverse
 proxy; WebAuthn requires a secure origin outside localhost.
 
+### First account and invites
+
+The first visitor to register on an empty instance creates the first account,
+so complete that step before exposing the app publicly. Every later account
+needs a single-use invite link (valid for seven days) created from the Account
+page. An abandoned registration is cleaned up after an hour and its invite is
+returned.
+
+### Reverse proxy
+
+Compose publishes the app on `127.0.0.1` only (`BIND_ADDRESS`, default
+`127.0.0.1`), so a TLS-terminating proxy on the same host is the only way in.
+Set `BIND_ADDRESS=0.0.0.0` if the proxy runs elsewhere.
+
+Rate limits are applied per client address. Behind a proxy every client
+otherwise shares the proxy's address, so set `TRUST_PROXY=true` only when the
+proxy appends the real client address to `X-Forwarded-For` (the right-most
+entry is used). Never enable it when the app is reachable without the proxy,
+because clients could then choose their own address. `RP_ORIGIN` must be an
+`https://` origin unless it is `localhost`.
+
 The Compose deployment stores PostgreSQL data and uploaded photos in external
 volumes named `wishlist_postgres_data` and `wishlist_wishlist_images`. Routine
 Compose cleanup will not remove them, but this is not a backup. Photos are
 visible to anyone who can access the corresponding wishlist.
 
 The application image is published to GitHub Container Registry
-(`ghcr.io/<owner>/<repo>`) on pushes to `main` and version tags (`v*`). Private
+(`ghcr.io/<owner>/<repo>`) on pushes to `main` and version tags (`v*`), after the CI checks pass. Private
 repositories produce private packages; grant the deployment host access with a
 read-only GitHub token.
 

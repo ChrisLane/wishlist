@@ -72,12 +72,13 @@ This uses the same disposable database/server infrastructure and overwrites `doc
 Run the Rust checks:
 
 ```sh
+npm run lint:templates
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 npm run test:rust:local
 ```
 
-Whenever a SQL migration changes, update the pre-migration compatibility scenario in `scripts/test-backup-restore-local.sh` to cover the new latest migration, then run:
+Whenever a SQL migration changes, update the pre-migration compatibility scenario in `scripts/test-backup-restore-local.sh` and the assertions in `tests/backup/verify-latest-migration.sql` to cover the new latest migration, then run:
 
 ```sh
 npm run test:backup:local
@@ -85,7 +86,7 @@ npm run test:backup:local
 
 Do not commit or push a migration change until this backup/restore test passes. CI runs this check as well, but CI is not a substitute for the local pre-push verification.
 
-`test:rust:local` provisions the same fresh E2E-only database and runs all Rust tests; it never uses the normal development database. For an already-provisioned, dedicated database, the direct command is:
+`test:rust:local` provisions the same fresh E2E-only database and runs all Rust tests; it never uses the normal development database. Database-backed Rust tests fail (rather than skip) when `DATABASE_URL` is unset, and Playwright refuses a `DATABASE_URL` that is not clearly disposable. For an already-provisioned, dedicated database, the direct command is:
 
 ```sh
 DATABASE_URL=postgres://wishlist:wishlist-test@localhost:5432/wishlist cargo test --all-targets
@@ -122,9 +123,10 @@ CI uses PostgreSQL as a service, then runs formatting, Clippy, Rust tests, the D
 
 ## Product/security invariants
 
-- Passkeys are username-less for normal sign-in. Recovery name and one-time codes are shown only at issuance/recovery.
-- Gift claims are anonymous to wishlist owners; do not add claim counts or identities to owner-facing data or templates.
-- Claims are stored using hashed management secrets, checked transactionally against limited item quantities, and managed through a private browser cookie or bearer URL.
+- Passkeys are username-less for normal sign-in. One-time recovery codes are shown only at issuance/regeneration; the recovery account name also appears on the signed-in Account page (per the design).
+- Gift claims are anonymous to wishlist owners; do not add claim counts, availability badges, or identities to owner-facing data or templates, and do not let any owner-editable value act as an oracle for claim state. The Rust privacy test snapshots every owner-facing page before and after a claim; add new owner pages to its list. `npm run lint:templates` rejects claim-state variables in owner templates.
+- Rate limits are per client (and per subject); never key a throttle on a value an anonymous caller can spend for everyone else, and never trust `X-Forwarded-For` unless `TRUST_PROXY` is set.
+- Claims are stored using hashed management secrets, checked transactionally against limited item quantities, and managed through a private browser cookie.
 - Keep CSRF protections on authenticated mutations and same-origin checks on claim release.
 - Avoid tracing request paths because claim-management tokens are part of URLs.
 - Wishlists may be unlisted/public or password protected. Password grants expire server-side.

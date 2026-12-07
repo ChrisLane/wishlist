@@ -49,6 +49,7 @@ document.querySelectorAll('input[name="unlimited"][data-unlimited-toggle]').forE
     availabilityFields.disabled = toggle.checked;
   };
   toggle.addEventListener("change", update);
+  form.addEventListener("availability-sync", update);
   form.addEventListener("reset", () => setTimeout(update, 0));
   // Re-enable before native form serialization so existing values are preserved.
   form.addEventListener("submit", () => {
@@ -57,14 +58,98 @@ document.querySelectorAll('input[name="unlimited"][data-unlimited-toggle]').forE
   update();
 });
 
+const showCopied = button => {
+  const original = button.dataset.label ?? button.textContent;
+  button.dataset.label = original;
+  button.textContent = "Copied";
+  clearTimeout(button.copiedTimer);
+  button.copiedTimer = setTimeout(() => {
+    button.textContent = original;
+  }, 2500);
+};
+
+document.querySelectorAll("[data-select-on-click]").forEach(input => {
+  input.addEventListener("click", () => input.select());
+});
+
+document.querySelectorAll("[data-preferences-form]").forEach(form => {
+  const fields = ["likes", "dislikes"].map(name => ({
+    name,
+    label: name === "likes" ? "Likes" : "Dislikes",
+    input: form.elements[name],
+    counter: form.querySelector(`[data-counter-for="${name}"]`),
+    error: form.querySelector(`[data-error-for="${name}"]`),
+    previewLabel: form.querySelector(`[data-preview-label="${name}"]`),
+    previewValue: form.querySelector(`[data-preview-value="${name}"]`),
+  }));
+  const section = form.querySelector("[data-preview-section]");
+  const empty = form.querySelector("[data-preview-empty]");
+  if (fields.some(field => !field.input || !field.counter)) return;
+  // Count characters, not UTF-16 units, to match the server's limit.
+  const length = value => [...value].length;
+  const update = () => {
+    let anyText = false;
+    for (const field of fields) {
+      const count = length(field.input.value);
+      const max = Number(field.counter.dataset.counterMax);
+      const over = count > max;
+      field.counter.textContent = `${count} / ${max}`;
+      field.counter.classList.toggle("is-over", over);
+      field.input.toggleAttribute("aria-invalid", over);
+      if (field.error) {
+        field.error.hidden = !over;
+        field.error.querySelector("span").textContent = over
+          ? `${field.label} is ${count - max} character${count - max === 1 ? "" : "s"} too long. Shorten it to ${max} or fewer. Your text is kept.`
+          : "";
+      }
+      const text = field.input.value.trim();
+      anyText ||= text.length > 0;
+      if (field.previewValue) {
+        field.previewValue.textContent = text;
+        field.previewValue.hidden = text.length === 0;
+        field.previewLabel.hidden = text.length === 0;
+      }
+    }
+    if (section) section.hidden = !anyText;
+    if (empty) empty.hidden = anyText;
+  };
+  fields.forEach(field => field.input.addEventListener("input", update));
+  form.addEventListener("reset", () => setTimeout(update, 0));
+  form.addEventListener("submit", event => {
+    update();
+    const invalid = fields.find(field => field.input.hasAttribute("aria-invalid"));
+    if (invalid) {
+      event.preventDefault();
+      invalid.input.focus();
+    }
+  });
+  update();
+});
+
+document.querySelectorAll("[data-open-settings]").forEach(link => {
+  link.addEventListener("click", event => {
+    const panel = document.querySelector("#list-settings");
+    if (!panel) return;
+    event.preventDefault();
+    panel.open = true;
+    const target = document.querySelector("#gift-preference-fields");
+    target?.scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "start"
+    });
+    panel.querySelector('textarea[name="likes"]')?.focus({ preventScroll: true });
+  });
+});
+
 document.querySelectorAll("[data-copy]").forEach(button => {
   button.addEventListener("click", async () => {
     const input = document.querySelector(button.dataset.copy);
-    const feedback = button.closest(".share-popover")?.querySelector(".share-feedback");
+    const feedback = (button.closest(".share-popover") || button.closest(".private-link"))
+      ?.querySelector(".share-feedback");
     if (!input) return;
     try {
-      await navigator.clipboard.writeText(input.value);
-      button.textContent = "Copied";
+      await navigator.clipboard.writeText(new URL(input.value, location.href).href);
+      showCopied(button);
       if (feedback) feedback.textContent = "Link copied. Share the password separately.";
     } catch {
       input.focus();
@@ -80,10 +165,13 @@ document.querySelectorAll("[data-copy-value]").forEach(button => {
       || document.querySelector(".global-copy-feedback");
     try {
       await navigator.clipboard.writeText(new URL(button.dataset.copyValue, location.href).href);
-      button.textContent = "Copied";
+      showCopied(button);
       if (status) status.textContent = "Link copied.";
     } catch {
       if (status) status.textContent = "Could not copy automatically. Open Manage to copy the link.";
+      setTimeout(() => {
+        if (status) status.textContent = "";
+      }, 5000);
     }
   });
 });
@@ -124,8 +212,25 @@ document.querySelectorAll("[data-photo-form]").forEach(form => {
     }
   });
 
+  let uploading = false;
+  const submitButtons = () => form.querySelectorAll('button:not([type]), button[type="submit"]');
+  const finishUpload = () => {
+    uploading = false;
+    submitButtons().forEach(button => {
+      button.disabled = false;
+    });
+    form.dispatchEvent(new Event("availability-sync"));
+  };
+
   form.addEventListener("submit", event => {
-    if (!input.files?.length) return;
+    if (uploading) {
+      event.preventDefault();
+      return;
+    }
+    if (!input.files?.length) {
+      uploading = true;
+      return;
+    }
     event.preventDefault();
     const file = input.files[0];
     if (file.size > 5 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -134,8 +239,13 @@ document.querySelectorAll("[data-photo-form]").forEach(form => {
         : "Use a JPG, PNG or WebP image.";
       error.hidden = false;
       input.focus();
+      form.dispatchEvent(new Event("availability-sync"));
       return;
     }
+    uploading = true;
+    submitButtons().forEach(button => {
+      button.disabled = true;
+    });
     error.hidden = true;
     status.hidden = false;
     status.textContent = `Uploading ${file.name}… 0%`;
@@ -157,8 +267,12 @@ document.querySelectorAll("[data-photo-form]").forEach(form => {
       } else {
         progress.remove();
         status.hidden = true;
-        error.textContent = xhr.responseText || "Could not upload this photo. Check the file and try again.";
+        const plain = (xhr.getResponseHeader("content-type") || "").startsWith("text/plain");
+        error.textContent = plain && xhr.responseText
+          ? xhr.responseText
+          : "Could not upload this photo. Check the file and try again.";
         error.hidden = false;
+        finishUpload();
       }
     });
     xhr.addEventListener("error", () => {
@@ -166,8 +280,11 @@ document.querySelectorAll("[data-photo-form]").forEach(form => {
       status.hidden = true;
       error.textContent = "Could not upload this photo. Check your connection and try again.";
       error.hidden = false;
+      finishUpload();
     });
-    xhr.send(new FormData(form));
+    const body = new FormData(form);
+    form.dispatchEvent(new Event("availability-sync"));
+    xhr.send(body);
   });
 });
 
@@ -220,7 +337,9 @@ document.querySelectorAll(".visitor-card-action form").forEach(form => {
       quantity.setAttribute("aria-invalid", "true");
       if (error) {
         error.hidden = false;
-        error.textContent = `Only ${max} ${max === 1 ? "is" : "are"} left. Choose ${max} or fewer.`;
+        error.textContent = quantity.hasAttribute("data-unlimited")
+          ? `You can claim up to ${max} at a time.`
+          : `Only ${max} ${max === 1 ? "is" : "are"} left. Choose ${max} or fewer.`;
       }
     } else {
       quantity.removeAttribute("aria-invalid");
@@ -242,8 +361,6 @@ document.querySelectorAll(".visitor-card-action form").forEach(form => {
 document.querySelectorAll(".saved-claim form").forEach(form => {
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (form.hasAttribute("data-confirm-release")
-      && !window.confirm("Release this claim? The gift will be available to others again.")) return;
     const button = form.querySelector('button[type="submit"]');
     if (button) button.disabled = true;
     try {
@@ -257,4 +374,9 @@ document.querySelectorAll(".saved-claim form").forEach(form => {
       }
     }
   });
+});
+
+document.querySelectorAll("[data-greeting]").forEach(greeting => {
+  const hour = new Date().getHours();
+  greeting.textContent = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 });

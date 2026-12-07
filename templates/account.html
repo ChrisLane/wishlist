@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Your account · Wishlist</title>
 <link rel="stylesheet" href="/static/css/app.css"></head><body>
 <header class="site-header">
@@ -25,7 +25,7 @@
   <section class="account-summary">
     <div><span class="account-summary-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg></span><div><h2>Invite someone</h2><p>Each invite link works once and expires after seven days.</p></div></div>
     {% if !invite_url.is_empty() %}
-    <label>New invite link <input readonly value="{{ invite_url }}" onclick="this.select()"></label>
+    <label>New invite link <input readonly value="{{ invite_url }}" data-select-on-click></label>
     {% else %}
     <form method="post" action="/account/invites"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Create invite link</button></form>
     {% endif %}
@@ -49,10 +49,11 @@
       </summary>
       <div class="account-delete-panel">
         <h2>Delete your account?</h2>
-        <p>This permanently deletes your account, your passkeys and all your wishlists. Links you have shared stop working. This cannot be undone.</p>
-        <form method="post" action="/account/delete">
+        <p>This permanently deletes your account, your passkeys and all your wishlists. Links you have shared stop working. You will be asked to confirm with a passkey. This cannot be undone.</p>
+        <form method="post" action="/auth/delete-account/finish" data-delete-account>
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label class="check-field"><input type="checkbox" name="confirmation" value="yes" required data-account-delete-confirm><span>I understand my account and wishlists will be deleted for good.</span></label>
+          <p role="status" aria-live="polite" data-delete-message></p>
           <div class="account-delete-actions">
             <button class="button-secondary" type="button" data-close-details>Keep my account</button>
             <button class="button-danger" type="submit" disabled data-account-delete-submit>Delete account</button>

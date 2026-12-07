@@ -30,9 +30,10 @@ test("capture README demo screenshots @screenshots", async ({ page, browser }) =
   await recovery.getByLabel(/I have saved the recovery account name/).check();
   await recovery.getByRole("link", { name: "Continue to my wishlists" }).click();
   await expect(page).toHaveURL(/\/account$/);
+  await page.goto("/account/wishlists");
   await page.screenshot({ path: "docs/screenshots/dashboard-empty.png", fullPage: true });
 
-  await page.getByRole("button", { name: "Create wishlist" }).first().click();
+  await page.locator(".first-list-create > summary").click();
   await page.getByLabel("List name").fill("A few things I’d love");
   await page.getByLabel("Description").fill("A little inspiration for birthdays and just-because days.");
   await page.locator(".create-list form").getByRole("button", { name: "Create wishlist" }).click();

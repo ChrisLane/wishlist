@@ -1,4 +1,5 @@
 mod config;
+mod maintenance;
 mod routes;
 
 use axum::{
@@ -7,12 +8,52 @@ use axum::{
 };
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
-use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
+use std::time::Duration;
+use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer, trace::TraceLayer};
 use url::Url;
 use webauthn_rs::prelude::*;
 
+/// `wishlist healthcheck` lets the slim container image report health without
+/// shipping curl: it asks the running server's liveness endpoint.
+fn healthcheck() -> std::process::ExitCode {
+    use std::io::{Read, Write};
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_owned());
+    let timeout = Duration::from_secs(3);
+    let address = format!("127.0.0.1:{port}");
+    let Ok(address) = address.parse() else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, timeout) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let request =
+        format!("GET /health/live HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let mut response = String::new();
+    if stream.write_all(request.as_bytes()).is_err()
+        || stream.read_to_string(&mut response).is_err()
+        || !response.starts_with("HTTP/1.1 200")
+    {
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn main() -> std::process::ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck();
+    }
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -26,19 +67,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&settings.database_url)
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
-    sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
-        .execute(&pool)
-        .await?;
-    sqlx::query(
-        "DELETE FROM webauthn_challenges WHERE expires_at <= now() OR consumed_at IS NOT NULL",
-    )
-    .execute(&pool)
-    .await?;
-    sqlx::query("DELETE FROM wishlist_access_sessions WHERE expires_at <= now()")
-        .execute(&pool)
-        .await?;
+    maintenance::purge_expired(&pool).await?;
+    maintenance::spawn_purge_task(pool.clone());
 
     let origin = Url::parse(&settings.rp_origin)?;
+    config::Settings::validate_origin(&origin)?;
     tokio::fs::create_dir_all(&settings.image_storage_path).await?;
     let webauthn = WebauthnBuilder::new(&settings.rp_id, &origin)?
         .rp_name("Wishlist")
@@ -48,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pool,
             webauthn,
             settings.image_storage_path.into(),
+            settings.trust_proxy,
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("x-robots-tag"),
@@ -77,7 +111,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
         ))
-        // Never log request paths: bearer claim-management secrets are in URLs.
+        .layer(TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(60),
+        ))
+        // Never log request paths: wishlist and password-grant identifiers are in URLs.
         .layer(TraceLayer::new_for_http().make_span_with(
             |request: &axum::http::Request<_>| {
                 tracing::info_span!(
@@ -95,9 +133,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+/// Docker and Compose stop containers with SIGTERM, which a PID 1 process
+/// ignores unless it installs a handler.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            signal.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
 }

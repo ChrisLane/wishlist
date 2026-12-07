@@ -6,7 +6,7 @@ compose() {
 }
 
 test_script="${1:-test:e2e}"
-tmp_root=${TMPDIR:-/tmp/opencode}
+tmp_root=${TMPDIR:-/tmp}
 mkdir -p "$tmp_root"
 image_dir=$(mktemp -d "$tmp_root/wishlist-e2e-images.XXXXXX")
 
@@ -14,7 +14,9 @@ cleanup() {
   compose down --remove-orphans
   rm -rf "$image_dir"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 compose up --detach --wait
 database_url=postgres://wishlist:e2e-only-password@127.0.0.1:55432/wishlist

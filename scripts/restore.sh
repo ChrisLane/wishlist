@@ -66,7 +66,12 @@ docker compose exec -T db pg_restore \
 # directory so files from the replaced database cannot remain accessible.
 if [ -f "$images_file" ]; then
   docker compose run --rm --no-deps -T --entrypoint sh app -c \
-    'find /data/wishlist-images -type f -delete; tar -xzf - -C /data/wishlist-images' < "$images_file"
+    'set -e; dir=/data/wishlist-images
+     rm -rf "$dir/.restore"; mkdir "$dir/.restore"
+     tar -xzf - -C "$dir/.restore"
+     find "$dir" -maxdepth 1 -type f -delete
+     find "$dir/.restore" -type f -exec mv {} "$dir"/ \;
+     rm -rf "$dir/.restore"' < "$images_file"
 else
   docker compose run --rm --no-deps -T --entrypoint sh app -c \
     'find /data/wishlist-images -type f -delete'

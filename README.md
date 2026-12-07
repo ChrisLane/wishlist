@@ -6,16 +6,19 @@ Sign-in uses passkeys; no email service or password database is needed.
 
 ## Try it locally
 
-Requires Rust 1.100+ and Docker Compose:
+Requires Docker Compose:
 
 ```sh
 cp .env.example .env
 # Set POSTGRES_PASSWORD to a private random value (for example: openssl rand -hex 32)
+docker volume create wishlist_postgres_data
+docker volume create wishlist_wishlist_images
 docker compose up --build
 ```
 
-Open <http://localhost:3000>. Create an account with a passkey and save the
-recovery codes shown during setup. Then create a wishlist and share its link.
+Open <http://localhost:3000>. The first person to register becomes the owner;
+after that, registration needs an invite link from an existing account. Create
+an account with a passkey and save the recovery codes shown during setup. Then create a wishlist and share its link.
 
 ## Screenshots
 

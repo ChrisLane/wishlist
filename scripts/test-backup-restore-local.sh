@@ -6,7 +6,7 @@ project_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 cd "$project_dir"
 
 latest_migration=$(find migrations -maxdepth 1 -type f -name '*.sql' -print | sed 's#.*/##' | sort | tail -n 1 | cut -d_ -f1)
-if [ "$latest_migration" != "0009" ]; then
+if [ "$latest_migration" != "0010" ]; then
   printf 'Update the backup compatibility fixture for the current latest migration (%s).\n' "$latest_migration" >&2
   exit 1
 fi
@@ -20,17 +20,19 @@ compose() {
 
 latest_migration_applied() {
   compose exec -T db psql -U wishlist -d wishlist -Atc \
-    "SELECT count(*) FROM _sqlx_migrations WHERE version = 9 AND success AND to_regclass('public.registration_invites') IS NOT NULL AND to_regclass('public.wishlists') IS NOT NULL" 2>/dev/null | grep -qx 1
+    "SELECT count(*) FROM _sqlx_migrations WHERE version = 10 AND success AND to_regclass('public.registration_invites_used_by_idx') IS NOT NULL AND to_regclass('public.wishlists') IS NOT NULL" 2>/dev/null | grep -qx 1
 }
 
-tmp_root=${TMPDIR:-/tmp/opencode}
+tmp_root=${TMPDIR:-/tmp}
 mkdir -p "$tmp_root"
 tmp_dir=$(mktemp -d "$tmp_root/wishlist-backup-test.XXXXXX")
 cleanup() {
-  compose down --remove-orphans
+  compose down --remove-orphans --volumes
   rm -rf "$tmp_dir"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 compose up --build --detach --wait
 
@@ -62,22 +64,22 @@ compose exec -T db psql -v ON_ERROR_STOP=1 -U wishlist -d wishlist < tests/backu
 compose run --rm --no-deps -T --entrypoint sh app -c \
   "test -s /data/wishlist-images/$photo_key"
 
-# Simulate a backup made before gift preferences. Restoring it must let the
-# current binary apply migration 0009 and retain the pre-existing data.
+# Simulate a backup made before housekeeping migration 0010. Restoring it must
+# let the current binary apply the migration and retain the pre-existing data.
 compose exec -T db psql -v ON_ERROR_STOP=1 -U wishlist -d wishlist -c \
-  "ALTER TABLE wishlists DROP CONSTRAINT IF EXISTS wishlists_likes_length; ALTER TABLE wishlists DROP CONSTRAINT IF EXISTS wishlists_dislikes_length; ALTER TABLE wishlists DROP COLUMN IF EXISTS likes; ALTER TABLE wishlists DROP COLUMN IF EXISTS dislikes; DELETE FROM _sqlx_migrations WHERE version = 9"
-./scripts/backup.sh "$tmp_dir/pre-0009.dump"
-printf 'RESTORE wishlist\n' | ./scripts/restore.sh "$tmp_dir/pre-0009.dump"
+  "DROP INDEX IF EXISTS registration_invites_created_by_idx, registration_invites_used_by_idx, webauthn_challenges_user_idx, wishlist_access_sessions_wishlist_idx, revoked_claim_links_revoked_at_idx; ALTER TABLE registration_invites DROP COLUMN IF EXISTS used_by; DELETE FROM _sqlx_migrations WHERE version = 10"
+./scripts/backup.sh "$tmp_dir/pre-0010.dump"
+printf 'RESTORE wishlist\n' | ./scripts/restore.sh "$tmp_dir/pre-0010.dump"
 
 attempt=0
 until latest_migration_applied; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 60 ]; then
-    printf 'Timed out waiting for migration 0009 after restoring the pre-preferences backup.\n' >&2
+    printf 'Timed out waiting for migration 0010 after restoring the pre-0010 backup.\n' >&2
     exit 1
   fi
   sleep 1
 done
 
-compose exec -T db psql -v ON_ERROR_STOP=1 -U wishlist -d wishlist < tests/backup/verify-pre-0004.sql
+compose exec -T db psql -v ON_ERROR_STOP=1 -U wishlist -d wishlist < tests/backup/verify-latest-migration.sql
 printf 'Backup/restore round-trip and pre-migration restore test passed.\n'

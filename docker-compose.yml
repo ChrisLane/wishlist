@@ -6,10 +6,11 @@ services:
       PORT: 3000
       RP_ID: ${RP_ID:-localhost}
       RP_ORIGIN: ${RP_ORIGIN:-http://localhost:3000}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       IMAGE_STORAGE_PATH: /data/wishlist-images
       RUST_LOG: wishlist=info,tower_http=info
     ports:
-      - "${PORT:-3000}:3000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy
