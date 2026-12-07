@@ -48,7 +48,7 @@ test("capture README demo screenshots @screenshots", async ({ page, browser }) =
   await addForm.getByLabel("Product link").fill("https://example.com/coffee");
   await addForm.getByRole("button", { name: "Add item" }).click();
   await expect(page.getByRole("heading", { name: "Ceramic pour-over coffee set" })).toBeVisible();
-  await page.screenshot({ path: "docs/screenshots/wishlist-editor.png", fullPage: true });
+  await page.screenshot({ path: "docs/screenshots/wishlist-editor.png" });
 
   const shareURL = page.locator("#share-url");
   await page.getByText("Share list", { exact: true }).click();
