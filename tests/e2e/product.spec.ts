@@ -152,6 +152,19 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await expect(addForm.locator(".photo-error")).toContainText("no larger than 5 MB");
   await expect(photoInput).toHaveValue("");
   await photoInput.setInputFiles({
+    name: "valid.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  const photoPreview = addForm.locator("[data-photo-preview]");
+  await expect(photoPreview).toBeVisible();
+  await expect
+    .poll(() => photoPreview.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await photoInput.setInputFiles({
     name: "broken.png",
     mimeType: "image/png",
     buffer: Buffer.from("not actually a PNG"),
