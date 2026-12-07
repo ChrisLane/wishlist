@@ -236,6 +236,9 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   const claimPage = await claimContext.newPage();
   await claimPage.goto(shareUrl);
   await expect(claimPage.locator(".visitor-item-photo")).toBeVisible();
+  await expect
+    .poll(() => claimPage.locator(".visitor-item-photo").evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
   await expect(claimPage.locator(".visitor-item-photo")).toHaveAttribute("alt", "Photo of Green ceramic pour-over set");
   await expect(claimPage.locator(".gift-preferences")).toHaveCount(0);
   await expect(claimPage.getByText("Claims are private. Taylor Giftgiver will not see who claimed what.")).toBeVisible();

@@ -2969,8 +2969,7 @@ async fn public_wishlist(
                 renewal_months,
                 product_url,
                 price_display: price_minor.map(|amount| format_price(amount, &currency)),
-                image_url: image_key
-                    .map(|_| format!("/w/{}/items/{id}/photo", URL_SAFE_NO_PAD.encode(&public_id))),
+                image_url: image_key.map(|_| format!("/w/{public_id}/items/{id}/photo")),
                 remaining: if is_owner || unlimited {
                     None
                 } else {
