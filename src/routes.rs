@@ -107,6 +107,8 @@ impl RateLimiter {
 struct PublicWishlistTemplate {
     title: String,
     description: String,
+    likes: String,
+    dislikes: String,
     owner_name: String,
     items: Vec<PublicItem>,
     public_id: String,
@@ -339,6 +341,8 @@ struct WishlistDetail {
     id: Uuid,
     title: String,
     description: String,
+    likes: String,
+    dislikes: String,
     visibility: String,
     public_url: String,
     items: Vec<ItemSummary>,
@@ -1712,14 +1716,14 @@ async fn wishlist_detail(
     let Some((user_id, csrf)) = authenticated_user(&state.pool, &headers).await else {
         return Redirect::to("/login").into_response();
     };
-    let row = sqlx::query_as::<_, (Uuid, String, String, String, Vec<u8>)>(
-        "SELECT id, title, description, access_mode::text, public_id FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+    let row = sqlx::query_as::<_, (Uuid, String, String, String, String, String, Vec<u8>)>(
+        "SELECT id, title, description, likes, dislikes, access_mode::text, public_id FROM wishlists WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
     )
     .bind(id)
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await;
-    let Ok(Some((id, title, description, visibility, public_id))) = row else {
+    let Ok(Some((id, title, description, likes, dislikes, visibility, public_id))) = row else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let display_name =
@@ -1810,6 +1814,8 @@ async fn wishlist_detail(
             id,
             title,
             description,
+            likes,
+            dislikes,
             visibility,
             public_url: absolute_public_url(&headers, &public_id),
             items,
@@ -1887,6 +1893,8 @@ async fn create_wishlist(
 struct UpdateWishlist {
     title: String,
     description: String,
+    likes: String,
+    dislikes: String,
     visibility: String,
     password: String,
     csrf: String,
@@ -1908,6 +1916,8 @@ async fn update_wishlist(
     if title.is_empty()
         || title.chars().count() > 160
         || input.description.chars().count() > 5000
+        || input.likes.chars().count() > 200
+        || input.dislikes.chars().count() > 200
         || !["public", "password"].contains(&input.visibility.as_str())
     {
         return StatusCode::BAD_REQUEST.into_response();
@@ -1944,10 +1954,12 @@ async fn update_wishlist(
         }
     };
     match sqlx::query(
-        "UPDATE wishlists SET title = $1, description = $2, access_mode = $3::wishlist_access_mode, password_hash = $4, updated_at = now() WHERE id = $5 AND owner_id = $6",
+        "UPDATE wishlists SET title = $1, description = $2, likes = $3, dislikes = $4, access_mode = $5::wishlist_access_mode, password_hash = $6, updated_at = now() WHERE id = $7 AND owner_id = $8",
     )
     .bind(title)
     .bind(input.description.trim())
+    .bind(input.likes.trim())
+    .bind(input.dislikes.trim())
     .bind(&input.visibility)
     .bind(password_hash)
     .bind(id)
@@ -2571,10 +2583,12 @@ async fn public_wishlist(
     if public_bytes.len() != 32 {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let wishlist = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, String)>(
-        "SELECT w.id, w.owner_id, w.title, w.description, w.access_mode::text, u.display_name FROM wishlists w JOIN users u ON u.id = w.owner_id WHERE w.public_id = $1 AND w.deleted_at IS NULL",
+    let wishlist = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, String, String, String)>(
+        "SELECT w.id, w.owner_id, w.title, w.description, w.likes, w.dislikes, w.access_mode::text, u.display_name FROM wishlists w JOIN users u ON u.id = w.owner_id WHERE w.public_id = $1 AND w.deleted_at IS NULL",
     ).bind(&public_bytes).fetch_optional(&state.pool).await;
-    let Ok(Some((wishlist_id, owner_id, title, description, access, owner_name))) = wishlist else {
+    let Ok(Some((wishlist_id, owner_id, title, description, likes, dislikes, access, owner_name))) =
+        wishlist
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let is_owner = authenticated_user(&state.pool, &headers)
@@ -2678,6 +2692,8 @@ async fn public_wishlist(
     render(PublicWishlistTemplate {
         title,
         description,
+        likes,
+        dislikes,
         owner_name,
         items,
         public_id,

@@ -220,6 +220,7 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await claimPage.goto(shareUrl);
   await expect(claimPage.locator(".visitor-item-photo")).toBeVisible();
   await expect(claimPage.locator(".visitor-item-photo")).toHaveAttribute("alt", "Photo of Green ceramic pour-over set");
+  await expect(claimPage.locator(".gift-preferences")).toHaveCount(0);
   await expect(claimPage.getByText("Claims are private. Taylor Giftgiver will not see who claimed what.")).toBeVisible();
   await expect(claimPage.getByText("Available", { exact: true })).toBeVisible();
   await expect(claimPage.getByText("Renews 12 months after a claim")).toBeVisible();
@@ -271,12 +272,32 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await page.getByRole("link", { name: "Back to editing" }).click();
   await page.getByRole("link", { name: "Manage", exact: true }).click();
   await page.locator("#list-settings summary").click();
+  await page.locator('textarea[name="likes"]').fill("Practical gifts");
+  await page.locator('textarea[name="dislikes"]').fill("Salted caramel, decoration");
   await page.locator('select[name="visibility"]').selectOption("password");
   await expect(page.locator('[data-password-field]')).toBeVisible();
   await page.locator('[data-password-field] input').fill("birthday-secret");
+  const saveResponse = page.waitForResponse(response =>
+    response.request().method() === "POST" && response.url().includes("/wishlists/"),
+  );
   await page.getByRole("button", { name: "Save settings" }).click();
+  expect((await saveResponse).status()).toBe(303);
   await expect(page.locator(".editor-heading .badge-row")).toContainText("Password protected");
-
+  const settingsForm = page.locator("#list-settings form");
+  const giftSettingsCsrf = await settingsForm.locator('input[name="csrf"]').inputValue();
+  const wishlistId = new URL(page.url()).pathname.split("/").at(-1);
+  const tooLongPreference = await page.request.post(`/wishlists/${wishlistId}`, {
+    form: {
+      csrf: giftSettingsCsrf,
+      title: "Birthday ideas",
+      description: "A few thoughtful ideas for my birthday.",
+      likes: "x".repeat(201),
+      dislikes: "Salted caramel, decoration",
+      visibility: "password",
+      password: "",
+    },
+  });
+  expect(tooLongPreference.status()).toBe(400);
   const visitor = await browser.newContext();
   const visitorPage = await visitor.newPage();
   await visitorPage.goto(shareUrl);
@@ -287,6 +308,16 @@ test("owner creates and manages a list; visitor claims and releases a gift; owne
   await visitorPage.getByLabel("Password").fill("birthday-secret");
   await visitorPage.getByRole("button", { name: "View wishlist" }).click();
   await expect(visitorPage.getByRole("heading", { name: "Green ceramic pour-over set" })).toBeVisible();
+  await expect(visitorPage.locator(".gift-preferences")).toContainText("Practical gifts");
+  const preferencesBounds = await visitorPage.locator(".gift-preferences").boundingBox();
+  expect(preferencesBounds).not.toBeNull();
+  expect(preferencesBounds!.width).toBeGreaterThan(300);
+  expect(preferencesBounds!.x).toBeGreaterThanOrEqual(0);
+  await visitorPage.screenshot({ path: "/tmp/opencode/gift-preferences-desktop.png", fullPage: true });
+  await visitorPage.setViewportSize({ width: 390, height: 844 });
+  await expect(visitorPage.locator(".gift-preferences")).toBeVisible();
+  expect(await visitorPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await visitorPage.screenshot({ path: "/tmp/opencode/gift-preferences-mobile.png", fullPage: true });
   const photoUrl = await visitorPage.locator(".visitor-item-photo").getAttribute("src");
   expect(photoUrl).toBeTruthy();
   const anonymousPage = await browser.newPage();

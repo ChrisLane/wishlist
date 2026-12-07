@@ -41,6 +41,10 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Title <input name="title" value="{{ list.title }}" maxlength="160" required></label>
       <label>Description <textarea name="description" maxlength="5000">{{ list.description }}</textarea></label>
+      <fieldset class="gift-preference-fields"><legend>Gift preferences</legend><p class="field-help">Optional. Shown at the top of your list so people can choose well. Short phrases work best, separated by commas.</p>
+        <label>Likes <textarea name="likes" maxlength="200" rows="2" aria-describedby="likes-help">{{ list.likes }}</textarea><small id="likes-help">{{ list.likes.chars().count() }} / 200</small></label>
+        <label>Dislikes <textarea name="dislikes" maxlength="200" rows="2" aria-describedby="dislikes-help">{{ list.dislikes }}</textarea><small id="dislikes-help">{{ list.dislikes.chars().count() }} / 200</small></label>
+      </fieldset>
       <label>Visibility <select name="visibility">
         <option value="public" {% if list.visibility == "public" %}selected{% endif %}>Public, unlisted</option>
         <option value="password" {% if list.visibility == "password" %}selected{% endif %}>Password protected</option>

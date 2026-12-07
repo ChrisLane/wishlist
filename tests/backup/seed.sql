@@ -40,12 +40,14 @@ VALUES (
     now() + interval '5 minutes'
 );
 
-INSERT INTO wishlists (id, owner_id, public_id, title)
+INSERT INTO wishlists (id, owner_id, public_id, title, likes, dislikes)
 VALUES (
     '00000000-0000-4000-8000-000000000006',
     '00000000-0000-4000-8000-000000000001',
     decode(repeat('60', 32), 'hex'),
-    'Backup test wishlist'
+    'Backup test wishlist',
+    'Practical gifts',
+    'Salted caramel'
 );
 
 INSERT INTO wishlist_access_sessions (id, wishlist_id, token_hash, expires_at)

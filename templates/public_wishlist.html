@@ -6,6 +6,10 @@
   <p class="public-owner">A wishlist from {{ owner_name }}</p>
   <h1>{{ title }}</h1>
   {% if !description.is_empty() %}<p class="intro">{{ description }}</p>{% endif %}
+  {% if !likes.is_empty() || !dislikes.is_empty() %}<section class="gift-preferences" aria-labelledby="gift-preferences-heading"><h2 id="gift-preferences-heading">Gift preferences</h2><dl>
+    {% if !likes.is_empty() %}<dt class="preference-like"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"></path></svg>Likes</dt><dd>{{ likes }}</dd>{% endif %}
+    {% if !dislikes.is_empty() %}<dt class="preference-dislike"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M5.6 5.6l12.8 12.8"></path></svg>Dislikes</dt><dd>{{ dislikes }}</dd>{% endif %}
+  </dl></section>{% endif %}
   {% if owner_view %}<div class="owner-preview-banner"><span>Previewing as a visitor. Claiming is turned off.</span><a href="/account/wishlists">Back to editing</a></div>
   {% else %}<div class="privacy-banner"><svg class="privacy-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12v11H6z"/><path d="M12 14v3"/></svg> Claims are private. {{ owner_name }} will not see who claimed what.</div>{% endif %}
   {% if !error.is_empty() %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}

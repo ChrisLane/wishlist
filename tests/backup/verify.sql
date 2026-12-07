@@ -18,6 +18,10 @@ BEGIN
     IF (SELECT count(*) FROM wishlists WHERE title = 'Backup test wishlist') <> 1 THEN
         RAISE EXCEPTION 'backup test wishlist was not restored';
     END IF;
+    IF (SELECT likes || '|' || dislikes FROM wishlists WHERE title = 'Backup test wishlist')
+       <> 'Practical gifts|Salted caramel' THEN
+        RAISE EXCEPTION 'wishlist gift preferences were not restored';
+    END IF;
     IF (SELECT count(*) FROM wishlist_access_sessions) <> 1 THEN
         RAISE EXCEPTION 'backup test access session was not restored';
     END IF;
